@@ -23,7 +23,8 @@ public class ConvexClient {
   ///   - deploymentUrl: The Convex backend URL to connect to; find it in the [dashboard](https://dashboard.convex.dev) Settings for your project
   public init(deploymentUrl: String) {
     self.ffiClient = UniFFI.MobileConvexClient(
-      deploymentUrl: deploymentUrl, clientId: "swift-\(convexMobileVersion)", webSocketStateSubscriber: webSocketStateAdapter)
+      deploymentUrl: deploymentUrl, clientId: "swift-\(convexMobileVersion)",
+      webSocketStateSubscriber: webSocketStateAdapter)
   }
 
   init(ffiClient: UniFFI.MobileConvexClientProtocol) {
@@ -152,7 +153,7 @@ public class ConvexClient {
   }
 
   typealias RemoteCall = (String, [String: String]) async throws -> String
-  
+
   public func watchWebSocketState() -> AnyPublisher<WebSocketState, Never> {
     return webSocketStateAdapter.newPublisher()
   }
@@ -492,13 +493,13 @@ private class SubscriptionAdapter<T: Decodable>: QuerySubscriber {
 
 private class WebSocketStateAdapter: WebSocketStateSubscriber {
   private let subject = PassthroughSubject<WebSocketState, Never>()
-  
-  init() { }
+
+  init() {}
 
   func onStateChange(state: UniFFI.WebSocketState) {
     subject.send(state)
   }
-  
+
   func newPublisher() -> AnyPublisher<WebSocketState, Never> {
     return subject.eraseToAnyPublisher()
   }
