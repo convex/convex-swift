@@ -356,6 +356,46 @@ final class ConvexMobileTests: XCTestCase {
     XCTAssertNil(fakeFfiClient.authProvider)
   }
 
+  func testDiscardedClientIsFreedWhileItsAuthCallbackIsHeld() async throws {
+    var fakeFfiClient: FakeMobileConvexClient? = FakeMobileConvexClient()
+    weak var releasedFfiClient = fakeFfiClient
+    var client: ConvexClientWithAuth<String>? = ConvexMobile.ConvexClientWithAuth(
+      ffiClient: fakeFfiClient!, authProvider: FakeAuthProvider())
+    fakeFfiClient = nil
+
+    let _ = await client!.login()
+    // Like the Rust client, the fake keeps the registered provider until it is itself freed.
+    XCTAssertNotNil(releasedFfiClient?.authProvider)
+    client = nil
+
+    try await waitUntilReleased { releasedFfiClient == nil }
+  }
+
+  func testClientIsFreedAfterLogoutWhileTheClearedCallbackIsStillHeld() async throws {
+    var fakeFfiClient: FakeMobileConvexClient? = FakeMobileConvexClient()
+    weak var releasedFfiClient = fakeFfiClient
+    var client: ConvexClientWithAuth<String>? = ConvexMobile.ConvexClientWithAuth(
+      ffiClient: fakeFfiClient!, authProvider: FakeAuthProvider())
+    fakeFfiClient = nil
+
+    let _ = await client!.login()
+    let bridge = releasedFfiClient?.authProvider
+    await client!.logout()
+    client = nil
+
+    // The Rust client drops the cleared provider later, on its own worker thread. If that drop
+    // released the last reference, the client would be freed on that thread, which panics.
+    try await waitUntilReleased { releasedFfiClient == nil }
+    XCTAssertNotNil(bridge)
+  }
+
+  private func waitUntilReleased(_ isReleased: () -> Bool) async throws {
+    for _ in 0..<100 where !isReleased() {
+      try await Task.sleep(nanoseconds: 10_000_000)
+    }
+    XCTAssertTrue(isReleased(), "the discarded client's FFI client was never freed")
+  }
+
   func testLoginUpdatesAuthState() async throws {
     let expectation = self.expectation(description: "authState")
     var credentials: String?

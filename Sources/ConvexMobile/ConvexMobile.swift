@@ -453,7 +453,13 @@ public class ConvexClientWithAuth<T>: ConvexClient {
     // `authSession` is captured weakly: the bridge holds this handler (via `getValidToken`) and is in
     // turn held by the session's operation loop, so a strong capture would keep the session, its loop
     // and the bridge alive forever.
-    { [ffiClient, weak authSession] token in
+    //
+    // `ffiClient` is captured weakly too: the Rust client holds the bridge once it is passed to
+    // `setAuthCallback`. A strong capture closes a cycle across the FFI boundary, so a discarded
+    // client is never freed, or, if the bridge is cleared first, the Rust worker drops the last
+    // reference and frees the client on its own runtime, which panics.
+    { [weak ffiClient, weak authSession] token in
+      guard let ffiClient else { return }
       authSession?.pushToken(token, on: ffiClient)
     }
   }
