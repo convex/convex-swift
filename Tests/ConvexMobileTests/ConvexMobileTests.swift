@@ -649,6 +649,48 @@ final class ConvexMobileTests: XCTestCase {
     XCTAssertEqual(token, "extracted: \(FakeAuthProvider.CREDENTIALS)")
   }
 
+  func testFailedReauthenticationRestoresPreviousAuthenticatedState() async throws {
+    let fakeFfiClient = FakeMobileConvexClient()
+    let client = ConvexMobile.ConvexClientWithAuth(
+      ffiClient: fakeFfiClient,
+      authProvider: FakeAuthProvider(failCachedLogin: true))
+
+    let loginResult = await client.login()
+    XCTAssertEqual(try loginResult.get(), FakeAuthProvider.CREDENTIALS)
+    let previousAuthProvider = try XCTUnwrap(fakeFfiClient.authProvider)
+    let callbackCount = fakeFfiClient.authProviderHistory.count
+    let terminalState = expectation(description: "failed login restores authenticated state")
+    let stateLock = NSLock()
+    var sawLoading = false
+    var restoredAuthData: String?
+    let cancellable = client.authState.sink { state in
+      let reachedTerminalState = stateLock.withLock {
+        if case .loading = state {
+          sawLoading = true
+          return false
+        }
+        if case .authenticated(let authData) = state, sawLoading {
+          restoredAuthData = authData
+          return true
+        }
+        return false
+      }
+      if reachedTerminalState {
+        terminalState.fulfill()
+      }
+    }
+
+    let result = await client.loginFromCache()
+    await fulfillment(of: [terminalState], timeout: 10)
+
+    XCTAssertThrowsError(try result.get())
+    let currentAuthProvider = try XCTUnwrap(fakeFfiClient.authProvider)
+    XCTAssertTrue(currentAuthProvider === previousAuthProvider)
+    XCTAssertEqual(fakeFfiClient.authProviderHistory.count, callbackCount)
+    XCTAssertEqual(stateLock.withLock { restoredAuthData }, FakeAuthProvider.CREDENTIALS)
+    withExtendedLifetime(cancellable) {}
+  }
+
   func testLogoutClearsAuthCallbackOnFfiClient() async throws {
     let fakeFfiClient = FakeMobileConvexClient()
     let client = ConvexMobile.ConvexClientWithAuth(
@@ -990,13 +1032,25 @@ class FakeMobileConvexClient: UniFFI.MobileConvexClientProtocol {
 class FakeAuthProvider: AuthProvider {
   static let CREDENTIALS = "credentials, yo"
 
+  enum FakeAuthError: Error {
+    case cachedLoginFailed
+  }
+
   // Guards the state below, since the stress test calls into this provider concurrently.
   private let lock = NSLock()
   private var storedOnIdToken: (@Sendable (String?) -> Void)?
   private var _loginFromCacheCallCount = 0
+  private let failCachedLogin: Bool
   var loginFromCacheCallCount: Int { lock.withLock { _loginFromCacheCallCount } }
 
+  init(failCachedLogin: Bool = false) {
+    self.failCachedLogin = failCachedLogin
+  }
+
   func loginFromCache(onIdToken: @Sendable @escaping (String?) -> Void) async throws -> String {
+    if failCachedLogin {
+      throw FakeAuthError.cachedLoginFailed
+    }
     lock.withLock {
       _loginFromCacheCallCount += 1
       storedOnIdToken = onIdToken

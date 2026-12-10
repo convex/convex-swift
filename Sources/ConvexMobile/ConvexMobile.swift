@@ -399,8 +399,13 @@ private actor AuthTokenProviderBridge: AuthTokenProvider {
   }
 }
 
+private struct ActiveAuth<T> {
+  let bridge: AuthTokenProviderBridge
+  let authData: T
+}
+
 /// Owns the auth state of a ``ConvexClientWithAuth``: the active ``AuthTokenProviderBridge``, the
-/// provider registered with the Rust client, and the published ``AuthState``.
+/// provider registered with the Rust client, its auth data, and the published ``AuthState``.
 ///
 /// Login, logout and token pushes from the ``AuthProvider`` can all happen concurrently. Operations are
 /// queued synchronously, in call order, and a single loop runs them one at a time (including the FFI
@@ -413,9 +418,9 @@ private actor AuthTokenProviderBridge: AuthTokenProvider {
 /// `@unchecked Sendable` because Combine's `CurrentValueSubject` and `AnyPublisher` aren't annotated as
 /// `Sendable`, though `send` and subscribing are thread-safe; the remaining stored property is `Sendable`.
 private final class AuthSession<T>: @unchecked Sendable {
-  /// Receives the current bridge and returns the bridge that is current afterwards.
+  /// Receives the current provider and auth data and returns what is current afterwards.
   private typealias Operation =
-    @Sendable (AuthTokenProviderBridge?) async -> AuthTokenProviderBridge?
+    @Sendable (ActiveAuth<T>?) async -> ActiveAuth<T>?
 
   private let operations: AsyncStream<Operation>.Continuation
   private let authPublisher = CurrentValueSubject<AuthState<T>, Never>(AuthState.unauthenticated)
@@ -429,9 +434,9 @@ private final class AuthSession<T>: @unchecked Sendable {
     self.authState = authPublisher.eraseToAnyPublisher()
     // Captures only the stream, so the loop ends when this session is deinitialized.
     Task {
-      var bridge: AuthTokenProviderBridge?
+      var activeAuth: ActiveAuth<T>?
       for await operation in stream {
-        bridge = await operation(bridge)
+        activeAuth = await operation(activeAuth)
       }
     }
   }
@@ -448,10 +453,17 @@ private final class AuthSession<T>: @unchecked Sendable {
     }
   }
 
-  /// Queues publishing ``AuthState/unauthenticated`` after a failed login attempt.
+  /// Restores the current provider's authenticated state after a failed login attempt, or publishes
+  /// ``AuthState/unauthenticated`` when no provider is installed. A refresh can fail because the
+  /// device is offline; keeping both the provider and its state retains that user's cached results
+  /// without making the UI disagree with the server connection.
   func loginFailed() {
     operations.yield { [authPublisher] current in
-      authPublisher.send(.unauthenticated)
+      if let current {
+        authPublisher.send(.authenticated(current.authData))
+      } else {
+        authPublisher.send(.unauthenticated)
+      }
       return current
     }
   }
@@ -464,7 +476,7 @@ private final class AuthSession<T>: @unchecked Sendable {
     try await perform { [authPublisher] _ in
       try await ffiClient.setAuthCallback(provider: bridge)
       authPublisher.send(.authenticated(authData))
-      return bridge
+      return ActiveAuth(bridge: bridge, authData: authData)
     }
   }
 
@@ -487,8 +499,8 @@ private final class AuthSession<T>: @unchecked Sendable {
       do {
         if let token {
           guard let current else { return nil }
-          await current.updateToken(token)
-          try await ffiClient.setAuthCallback(provider: current)
+          await current.bridge.updateToken(token)
+          try await ffiClient.setAuthCallback(provider: current.bridge)
           return current
         } else {
           try await ffiClient.setAuthCallback(provider: nil)
@@ -497,16 +509,21 @@ private final class AuthSession<T>: @unchecked Sendable {
         }
       } catch {
         dump(error)
-        authPublisher.send(.unauthenticated)
+        if let current {
+          authPublisher.send(.authenticated(current.authData))
+        } else {
+          authPublisher.send(.unauthenticated)
+        }
         return current
       }
     }
   }
 
-  /// Queues `body` and waits for it to run. If `body` throws, the current bridge is left unchanged,
-  /// matching the Rust client, which keeps its previous provider when `setAuthCallback` fails.
+  /// Queues `body` and waits for it to run. If `body` throws, the current provider and auth data are
+  /// left unchanged, matching the Rust client, which keeps its previous provider when
+  /// `setAuthCallback` fails.
   private func perform(
-    _ body: @escaping @Sendable (AuthTokenProviderBridge?) async throws -> AuthTokenProviderBridge?
+    _ body: @escaping @Sendable (ActiveAuth<T>?) async throws -> ActiveAuth<T>?
   ) async throws {
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
       let result = operations.yield { current in
@@ -577,8 +594,9 @@ public class ConvexClientWithAuth<T>: ConvexClient {
   /// Triggers a UI driven login flow and updates the ``authState``.
   ///
   /// The ``authState`` is set to ``AuthState.loading`` once any pending auth changes have been applied
-  /// and will change to either ``AuthState.authenticated`` or ``AuthState.unauthenticated``
-  /// depending on the result.
+  /// and changes to ``AuthState.authenticated`` on success. On failure, it restores the previous
+  /// authenticated state when its provider is still installed, or becomes
+  /// ``AuthState.unauthenticated`` otherwise.
   public func login() async -> Result<T, Error> {
     await login(strategy: authProvider.login)
   }
@@ -586,13 +604,14 @@ public class ConvexClientWithAuth<T>: ConvexClient {
   /// Triggers a cached, UI-less re-authentication flow using previously stored credentials and updates the
   /// ``authState``.
   ///
-  /// If no credentials were previously stored, or if there is an error reusing stored credentials, the resulting
-  /// ``authState`` willl be ``AuthState.unauthenticated``. If supported by the ``AuthProvider``,
+  /// If no credentials were previously stored, or if there is an error reusing stored credentials,
+  /// the resulting ``authState`` is ``AuthState.unauthenticated`` unless a provider was already
+  /// installed. In that case its previous ``AuthState.authenticated`` state is restored so the
+  /// publisher continues to describe the server connection. If supported by the ``AuthProvider``,
   /// a call to ``login()`` should store another set of credentials upon successful authentication.
   ///
   /// The ``authState`` is set to ``AuthState.loading`` once any pending auth changes have been applied
-  /// and will change to either ``AuthState.authenticated`` or ``AuthState.unauthenticated``
-  /// depending on the result.
+  /// and then changes according to the success or restoration rules above.
   public func loginFromCache() async -> Result<T, Error> {
     await login(strategy: authProvider.loginFromCache)
   }
