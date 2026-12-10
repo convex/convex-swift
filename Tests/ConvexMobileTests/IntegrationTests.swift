@@ -7,6 +7,7 @@
 
 import Combine
 import ConvexMobile
+import Foundation
 import Testing
 
 private let deploymentUrl = "https://curious-lynx-309.convex.cloud"
@@ -74,20 +75,21 @@ private let deploymentUrl = "https://curious-lynx-309.convex.cloud"
 
     let messagesA: AnyPublisher<[Message]?, ClientError> = clientA.subscribe(to: "messages:list")
 
+    let receivedMessagesLock = NSLock()
     var receivedMessages: [[Message]] = []
 
     let receiveTask = Task {
       for await messages in messagesA.replaceError(with: nil).output(in: 0...3).values {
-        receivedMessages.append(messages ?? [])
+        receivedMessagesLock.withLock { receivedMessages.append(messages ?? []) }
       }
     }
 
-    Task {
+    let sendTask = Task {
       // Sort of a hack - first wait for the initial value from the receiveTask. Otherwise
       // this task can sometimes finish first and the receive task never gets all of the
       // results that it expects (misses the original empty list).
       while true {
-        if receivedMessages.count == 1 {
+        if receivedMessagesLock.withLock({ receivedMessages.count }) >= 1 {
           break
         }
         await Task.yield()
@@ -99,17 +101,19 @@ private let deploymentUrl = "https://curious-lynx-309.convex.cloud"
     }
 
     await receiveTask.value
+    try await sendTask.value
+    let receivedMessagesSnapshot = receivedMessagesLock.withLock { receivedMessages }
 
-    #expect(receivedMessages.count == 4)
-    #expect(receivedMessages[0] == [])
-    #expect(receivedMessages[1] == [Message(author: "Client B", body: "Message 1")])
+    #expect(receivedMessagesSnapshot.count == 4)
+    #expect(receivedMessagesSnapshot[0] == [])
+    #expect(receivedMessagesSnapshot[1] == [Message(author: "Client B", body: "Message 1")])
     #expect(
-      receivedMessages[2] == [
+      receivedMessagesSnapshot[2] == [
         Message(author: "Client B", body: "Message 1"),
         Message(author: "Client B", body: "Message 2"),
       ])
     #expect(
-      receivedMessages[3] == [
+      receivedMessagesSnapshot[3] == [
         Message(author: "Client B", body: "Message 1"),
         Message(author: "Client B", body: "Message 2"),
         Message(author: "Client B", body: "Message 3"),
