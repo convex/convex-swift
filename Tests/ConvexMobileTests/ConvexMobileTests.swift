@@ -901,7 +901,9 @@ final class ConvexMobileTests: XCTestCase {
 }
 
 class FakeMobileConvexClient: UniFFI.MobileConvexClientProtocol {
-  var cancellationCount = 0
+  private let cancellationLock = NSLock()
+  private var _cancellationCount = 0
+  var cancellationCount: Int { cancellationLock.withLock { _cancellationCount } }
   var subscriptionArgs: [String: String] = [:]
   var mutationCalls: [String] = []
   var actionCalls: [String] = []
@@ -923,6 +925,10 @@ class FakeMobileConvexClient: UniFFI.MobileConvexClientProtocol {
   init(initialAuth: String? = nil, resultPublished: XCTestExpectation? = nil) {
     self.auth = initialAuth
     self.resultPublished = resultPublished
+  }
+
+  func recordCancellation() {
+    cancellationLock.withLock { _cancellationCount += 1 }
   }
 
   func action(name: String, args: [String: String]) async throws -> String {
@@ -1091,7 +1097,7 @@ class FakeSubscriptionHandle: UniFFI.SubscriptionHandle {
   }
 
   override func cancel() {
-    self.client.cancellationCount += 1
+    self.client.recordCancellation()
   }
 }
 

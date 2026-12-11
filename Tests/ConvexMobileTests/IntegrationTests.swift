@@ -339,7 +339,7 @@ private let deploymentUrl = "https://curious-lynx-309.convex.cloud"
       "messages:echoArgs", with: ["aNullableDouble": nil])
     #expect(result == NullableFloats())
   }
-  
+
   @Test func can_observe_websocket_state() async throws {
     let client = ConvexClient(deploymentUrl: deploymentUrl)
 

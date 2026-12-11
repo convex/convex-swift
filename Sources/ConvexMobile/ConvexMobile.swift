@@ -310,7 +310,7 @@ public class ConvexClient {
   }
 
   typealias RemoteCall = (String, [String: String]) async throws -> String
-  
+
   public func watchWebSocketState() -> AnyPublisher<WebSocketState, Never> {
     return webSocketStateAdapter.newPublisher()
   }
@@ -738,13 +738,13 @@ private class SubscriptionAdapter<T: Decodable>: QuerySubscriber {
 
 private class WebSocketStateAdapter: WebSocketStateSubscriber {
   private let subject = PassthroughSubject<WebSocketState, Never>()
-  
-  init() { }
+
+  init() {}
 
   func onStateChange(state: UniFFI.WebSocketState) {
     subject.send(state)
   }
-  
+
   func newPublisher() -> AnyPublisher<WebSocketState, Never> {
     return subject.eraseToAnyPublisher()
   }
