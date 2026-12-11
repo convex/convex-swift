@@ -115,6 +115,10 @@ public class ConvexClient {
   /// The upstream Convex subscription will be canceled if whatever is subscribed to returned publisher
   /// stops listening.
   ///
+  /// If the query loses a previously published result and goes back to loading, for example because
+  /// signing out deleted its cached result, the publisher fails with ``ClientError/QueryLoading``.
+  /// Clear the previous value when handling that completion and subscribe again when ready.
+  ///
   /// The returned publisher is backed by a single Convex subscription, which starts right away and
   /// ends when any subscriber to the publisher cancels. The publisher then finishes, for remaining
   /// and later subscribers alike, rather than leaving them with a result that no longer updates. To
@@ -135,7 +139,8 @@ public class ConvexClient {
   }
 
   /// Like ``subscribe(to:with:yielding:)``, but each result says whether it was restored from the
-  /// query cache (see ``QueryUpdate``), for example to show that it may be out of date.
+  /// query cache (see ``QueryUpdate``), for example to show that it may be out of date. It also
+  /// fails with ``ClientError/QueryLoading`` when a previously published result is taken away.
   public func subscribeWithCacheInfo<T: Decodable>(
     to name: String, with args: [String: ConvexEncodable?]? = nil, yielding output: T.Type? = nil
   ) -> AnyPublisher<QueryUpdate<T>, ClientError> {
@@ -733,6 +738,10 @@ private class SubscriptionAdapter<T: Decodable>: QuerySubscriber {
       publisher.send(
         completion: .failure(ClientError.InternalError(msg: error.localizedDescription)))
     }
+  }
+
+  func onLoading() {
+    publisher.send(completion: .failure(.QueryLoading))
   }
 }
 

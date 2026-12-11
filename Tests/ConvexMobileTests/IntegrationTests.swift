@@ -188,6 +188,13 @@ private let deploymentUrl = "https://curious-lynx-309.convex.cloud"
       to: "messages:list")
     var offlineResults = offlineMessages.valuesWithTimeout().makeAsyncIterator()
     #expect(try await offlineResults.next() == expected)
+
+    // This crosses the real Rust/UniFFI callback boundary: signing out clears the owner's cached
+    // result, so the existing subscription must tell the app to take that result off screen.
+    await offline.logout()
+    await #expect(throws: ClientError.QueryLoading) {
+      _ = try await offlineResults.next()
+    }
   }
 
   /// A deployment URL that can't be reached, standing in for this test's deployment while offline.

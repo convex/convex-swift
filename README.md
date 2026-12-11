@@ -85,6 +85,10 @@ To show that a result may be out of date, use `subscribeWithCacheInfo`. Each `Qu
 confirmed since launch. Once the server sends its result, the subscription publishes it again with
 `cachedAt` `nil`, even if the value is the same.
 
+If a query loses a result it already published and goes back to loading, such as when signing out
+deletes that user's cached results, the publisher fails with `ClientError.QueryLoading`. Clear the
+previous value when handling that completion and subscribe again when ready.
+
 ```swift
 client.subscribeWithCacheInfo(to: "messages:list", yielding: [Message].self)
   .sink(receiveCompletion: { _ in }, receiveValue: { update in

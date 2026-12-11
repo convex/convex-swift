@@ -78,6 +78,32 @@ final class ConvexMobileTests: XCTestCase {
     XCTAssertFalse(updates[1].isCached)
   }
 
+  func testSubscribeSaysWhenAResultIsTakenAway() async throws {
+    let valueReceived = expectation(description: "value received")
+    let loadingReceived = expectation(description: "loading received")
+    let lock = NSLock()
+    var result: Message?
+    var error: ClientError?
+    let client = ConvexMobile.ConvexClient(ffiClient: FakeMobileConvexClient())
+
+    let cancellationHandle = client.subscribe(to: "valueThenLoading", yielding: Message.self).sink(
+      receiveCompletion: { completion in
+        if case .failure(let clientError) = completion {
+          lock.withLock { error = clientError }
+          loadingReceived.fulfill()
+        }
+      },
+      receiveValue: { value in
+        lock.withLock { result = value }
+        valueReceived.fulfill()
+      })
+
+    await fulfillment(of: [valueReceived, loadingReceived], timeout: 10)
+    cancellationHandle.cancel()
+    XCTAssertEqual(lock.withLock { result?.val }, 42)
+    XCTAssertEqual(lock.withLock { error }, .QueryLoading)
+  }
+
   func testQueryCacheOptionsReachTheFfiClient() {
     let options = QueryCacheOptions(
       directory: URL(fileURLWithPath: "/tmp/cache", isDirectory: true), maxBytes: 1000)
@@ -998,6 +1024,17 @@ class FakeMobileConvexClient: UniFFI.MobileConvexClientProtocol {
       let _ = Task {
         try await Task.sleep(nanoseconds: UInt64(0.05 * 1_000_000_000))
         subscriber.onUpdate(value: "{\"n\": 1}", cachedServerTs: nil)
+      }
+      return FakeSubscriptionHandle(client: self)
+    }
+    if name == "valueThenLoading" {
+      let _ = Task {
+        try await Task.sleep(nanoseconds: UInt64(0.01 * 1_000_000_000))
+        subscriber.onUpdate(
+          value: "{\"_id\": \"the_id\", \"val\": {\"$integer\":\"KgAAAAAAAAA=\"}, \"extra\": null}",
+          cachedServerTs: 1_767_225_600_000_000_000)
+        try await Task.sleep(nanoseconds: UInt64(0.01 * 1_000_000_000))
+        subscriber.onLoading()
       }
       return FakeSubscriptionHandle(client: self)
     }

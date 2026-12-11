@@ -1159,6 +1159,8 @@ public protocol QuerySubscriber : AnyObject {
     
     func onError(message: String, value: String?) 
     
+    func onLoading()
+
     func onUpdate(value: String, cachedServerTs: UInt64?) 
     
 }
@@ -1211,6 +1213,12 @@ open func onError(message: String, value: String?) {try! rustCall() {
     )
 }
 }
+
+open func onLoading() {try! rustCall() {
+    uniffi_convexmobile_fn_method_querysubscriber_on_loading(self.uniffiClonePointer(),$0
+    )
+}
+}
     
 open func onUpdate(value: String, cachedServerTs: UInt64?) {try! rustCall() {
     uniffi_convexmobile_fn_method_querysubscriber_on_update(self.uniffiClonePointer(),
@@ -1245,6 +1253,28 @@ fileprivate struct UniffiCallbackInterfaceQuerySubscriber {
                 return uniffiObj.onError(
                      message: try FfiConverterString.lift(message),
                      value: try FfiConverterOptionString.lift(value)
+                )
+            }
+
+
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        onLoading: { (
+            uniffiHandle: UInt64,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeQuerySubscriber.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onLoading(
                 )
             }
 
@@ -1717,6 +1747,7 @@ public enum ClientError {
     )
     case ServerError(msg: String
     )
+    case QueryLoading
 }
 
 
@@ -1739,6 +1770,7 @@ public struct FfiConverterTypeClientError: FfiConverterRustBuffer {
         case 3: return .ServerError(
             msg: try FfiConverterString.read(from: &buf)
             )
+        case 4: return .QueryLoading
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -1765,6 +1797,10 @@ public struct FfiConverterTypeClientError: FfiConverterRustBuffer {
             writeInt(&buf, Int32(3))
             FfiConverterString.write(msg, into: &buf)
             
+
+        case .QueryLoading:
+            writeInt(&buf, Int32(4))
+
         }
     }
 }
@@ -2155,6 +2191,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_convexmobile_checksum_method_querysubscriber_on_error() != 20316) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexmobile_checksum_method_querysubscriber_on_loading() != 35186) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_convexmobile_checksum_method_querysubscriber_on_update() != 22338) {

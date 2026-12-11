@@ -273,7 +273,14 @@ typedef void (*UniffiCallbackInterfaceQuerySubscriberMethod0)(uint64_t, RustBuff
 #endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_QUERY_SUBSCRIBER_METHOD1
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_QUERY_SUBSCRIBER_METHOD1
-typedef void (*UniffiCallbackInterfaceQuerySubscriberMethod1)(uint64_t, RustBuffer, RustBuffer, void* _Nonnull, 
+typedef void (*UniffiCallbackInterfaceQuerySubscriberMethod1)(uint64_t, void* _Nonnull,
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_QUERY_SUBSCRIBER_METHOD2
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_QUERY_SUBSCRIBER_METHOD2
+typedef void (*UniffiCallbackInterfaceQuerySubscriberMethod2)(uint64_t, RustBuffer, RustBuffer, void* _Nonnull,
         RustCallStatus *_Nonnull uniffiCallStatus
     );
 
@@ -305,7 +312,8 @@ typedef struct UniffiVTableCallbackInterfaceMobileOptimisticUpdate {
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_QUERY_SUBSCRIBER
 typedef struct UniffiVTableCallbackInterfaceQuerySubscriber {
     UniffiCallbackInterfaceQuerySubscriberMethod0 _Nonnull onError;
-    UniffiCallbackInterfaceQuerySubscriberMethod1 _Nonnull onUpdate;
+    UniffiCallbackInterfaceQuerySubscriberMethod1 _Nonnull onLoading;
+    UniffiCallbackInterfaceQuerySubscriberMethod2 _Nonnull onUpdate;
     UniffiCallbackInterfaceFree _Nonnull uniffiFree;
 } UniffiVTableCallbackInterfaceQuerySubscriber;
 
@@ -453,6 +461,11 @@ void uniffi_convexmobile_fn_init_callback_vtable_querysubscriber(UniffiVTableCal
 void uniffi_convexmobile_fn_method_querysubscriber_on_error(void*_Nonnull ptr, RustBuffer message, RustBuffer value, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_CONVEXMOBILE_FN_METHOD_QUERYSUBSCRIBER_ON_LOADING
+#define UNIFFI_FFIDEF_UNIFFI_CONVEXMOBILE_FN_METHOD_QUERYSUBSCRIBER_ON_LOADING
+void uniffi_convexmobile_fn_method_querysubscriber_on_loading(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_CONVEXMOBILE_FN_METHOD_QUERYSUBSCRIBER_ON_UPDATE
 #define UNIFFI_FFIDEF_UNIFFI_CONVEXMOBILE_FN_METHOD_QUERYSUBSCRIBER_ON_UPDATE
 void uniffi_convexmobile_fn_method_querysubscriber_on_update(void*_Nonnull ptr, RustBuffer value, RustBuffer cached_server_ts, RustCallStatus *_Nonnull out_status
@@ -496,7 +509,7 @@ void uniffi_convexmobile_fn_method_websocketstatesubscriber_on_state_change(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_CONVEXMOBILE_FN_FUNC_INIT_CONVEX_LOGGING
 #define UNIFFI_FFIDEF_UNIFFI_CONVEXMOBILE_FN_FUNC_INIT_CONVEX_LOGGING
 void uniffi_convexmobile_fn_func_init_convex_logging(RustCallStatus *_Nonnull out_status
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_FFI_CONVEXMOBILE_RUSTBUFFER_ALLOC
@@ -861,6 +874,12 @@ uint16_t uniffi_convexmobile_checksum_method_mobileoptimisticupdate_apply(void
 #define UNIFFI_FFIDEF_UNIFFI_CONVEXMOBILE_CHECKSUM_METHOD_QUERYSUBSCRIBER_ON_ERROR
 uint16_t uniffi_convexmobile_checksum_method_querysubscriber_on_error(void
     
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_CONVEXMOBILE_CHECKSUM_METHOD_QUERYSUBSCRIBER_ON_LOADING
+#define UNIFFI_FFIDEF_UNIFFI_CONVEXMOBILE_CHECKSUM_METHOD_QUERYSUBSCRIBER_ON_LOADING
+uint16_t uniffi_convexmobile_checksum_method_querysubscriber_on_loading(void
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_CONVEXMOBILE_CHECKSUM_METHOD_QUERYSUBSCRIBER_ON_UPDATE
