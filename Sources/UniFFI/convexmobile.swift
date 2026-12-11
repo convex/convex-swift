@@ -8,37 +8,37 @@ import Foundation
 // might be in a separate module, or it might be compiled inline into
 // this module. This is a bit of light hackery to work with both.
 #if canImport(convexmobileFFI)
-  import convexmobileFFI
+import convexmobileFFI
 #endif
 
-extension RustBuffer {
-  // Allocate a new buffer, copying the contents of a `UInt8` array.
-  fileprivate init(bytes: [UInt8]) {
-    let rbuf = bytes.withUnsafeBufferPointer { ptr in
-      RustBuffer.from(ptr)
+fileprivate extension RustBuffer {
+    // Allocate a new buffer, copying the contents of a `UInt8` array.
+    init(bytes: [UInt8]) {
+        let rbuf = bytes.withUnsafeBufferPointer { ptr in
+            RustBuffer.from(ptr)
+        }
+        self.init(capacity: rbuf.capacity, len: rbuf.len, data: rbuf.data)
     }
-    self.init(capacity: rbuf.capacity, len: rbuf.len, data: rbuf.data)
-  }
 
-  fileprivate static func empty() -> RustBuffer {
-    RustBuffer(capacity: 0, len: 0, data: nil)
-  }
+    static func empty() -> RustBuffer {
+        RustBuffer(capacity: 0, len:0, data: nil)
+    }
 
-  fileprivate static func from(_ ptr: UnsafeBufferPointer<UInt8>) -> RustBuffer {
-    try! rustCall { ffi_convexmobile_rustbuffer_from_bytes(ForeignBytes(bufferPointer: ptr), $0) }
-  }
+    static func from(_ ptr: UnsafeBufferPointer<UInt8>) -> RustBuffer {
+        try! rustCall { ffi_convexmobile_rustbuffer_from_bytes(ForeignBytes(bufferPointer: ptr), $0) }
+    }
 
-  // Frees the buffer in place.
-  // The buffer must not be used after this is called.
-  fileprivate func deallocate() {
-    try! rustCall { ffi_convexmobile_rustbuffer_free(self, $0) }
-  }
+    // Frees the buffer in place.
+    // The buffer must not be used after this is called.
+    func deallocate() {
+        try! rustCall { ffi_convexmobile_rustbuffer_free(self, $0) }
+    }
 }
 
-extension ForeignBytes {
-  fileprivate init(bufferPointer: UnsafeBufferPointer<UInt8>) {
-    self.init(len: Int32(bufferPointer.count), data: bufferPointer.baseAddress)
-  }
+fileprivate extension ForeignBytes {
+    init(bufferPointer: UnsafeBufferPointer<UInt8>) {
+        self.init(len: Int32(bufferPointer.count), data: bufferPointer.baseAddress)
+    }
 }
 
 // For every type used in the interface, we provide helper methods for conveniently
@@ -48,12 +48,12 @@ extension ForeignBytes {
 // Helper classes/extensions that don't change.
 // Someday, this will be in a library of its own.
 
-extension Data {
-  fileprivate init(rustBuffer: RustBuffer) {
-    // TODO: This copies the buffer. Can we read directly from a
-    // Rust buffer?
-    self.init(bytes: rustBuffer.data!, count: Int(rustBuffer.len))
-  }
+fileprivate extension Data {
+    init(rustBuffer: RustBuffer) {
+        // TODO: This copies the buffer. Can we read directly from a
+        // Rust buffer?
+        self.init(bytes: rustBuffer.data!, count: Int(rustBuffer.len))
+    }
 }
 
 // Define reader functionality.  Normally this would be defined in a class or
@@ -70,440 +70,457 @@ extension Data {
 //
 // Instead, the read() method and these helper functions input a tuple of data
 
-private func createReader(data: Data) -> (data: Data, offset: Data.Index) {
-  (data: data, offset: 0)
+fileprivate func createReader(data: Data) -> (data: Data, offset: Data.Index) {
+    (data: data, offset: 0)
 }
 
 // Reads an integer at the current offset, in big-endian order, and advances
 // the offset on success. Throws if reading the integer would move the
 // offset past the end of the buffer.
-private func readInt<T: FixedWidthInteger>(_ reader: inout (data: Data, offset: Data.Index)) throws
-  -> T
-{
-  let range = reader.offset..<reader.offset + MemoryLayout<T>.size
-  guard reader.data.count >= range.upperBound else {
-    throw UniffiInternalError.bufferOverflow
-  }
-  if T.self == UInt8.self {
-    let value = reader.data[reader.offset]
-    reader.offset += 1
-    return value as! T
-  }
-  var value: T = 0
-  let _ = withUnsafeMutableBytes(of: &value, { reader.data.copyBytes(to: $0, from: range) })
-  reader.offset = range.upperBound
-  return value.bigEndian
+fileprivate func readInt<T: FixedWidthInteger>(_ reader: inout (data: Data, offset: Data.Index)) throws -> T {
+    let range = reader.offset..<reader.offset + MemoryLayout<T>.size
+    guard reader.data.count >= range.upperBound else {
+        throw UniffiInternalError.bufferOverflow
+    }
+    if T.self == UInt8.self {
+        let value = reader.data[reader.offset]
+        reader.offset += 1
+        return value as! T
+    }
+    var value: T = 0
+    let _ = withUnsafeMutableBytes(of: &value, { reader.data.copyBytes(to: $0, from: range)})
+    reader.offset = range.upperBound
+    return value.bigEndian
 }
 
 // Reads an arbitrary number of bytes, to be used to read
 // raw bytes, this is useful when lifting strings
-private func readBytes(_ reader: inout (data: Data, offset: Data.Index), count: Int) throws
-  -> [UInt8]
-{
-  let range = reader.offset..<(reader.offset + count)
-  guard reader.data.count >= range.upperBound else {
-    throw UniffiInternalError.bufferOverflow
-  }
-  var value = [UInt8](repeating: 0, count: count)
-  value.withUnsafeMutableBufferPointer({ buffer in
-    reader.data.copyBytes(to: buffer, from: range)
-  })
-  reader.offset = range.upperBound
-  return value
+fileprivate func readBytes(_ reader: inout (data: Data, offset: Data.Index), count: Int) throws -> Array<UInt8> {
+    let range = reader.offset..<(reader.offset+count)
+    guard reader.data.count >= range.upperBound else {
+        throw UniffiInternalError.bufferOverflow
+    }
+    var value = [UInt8](repeating: 0, count: count)
+    value.withUnsafeMutableBufferPointer({ buffer in
+        reader.data.copyBytes(to: buffer, from: range)
+    })
+    reader.offset = range.upperBound
+    return value
 }
 
 // Reads a float at the current offset.
-private func readFloat(_ reader: inout (data: Data, offset: Data.Index)) throws -> Float {
-  return Float(bitPattern: try readInt(&reader))
+fileprivate func readFloat(_ reader: inout (data: Data, offset: Data.Index)) throws -> Float {
+    return Float(bitPattern: try readInt(&reader))
 }
 
 // Reads a float at the current offset.
-private func readDouble(_ reader: inout (data: Data, offset: Data.Index)) throws -> Double {
-  return Double(bitPattern: try readInt(&reader))
+fileprivate func readDouble(_ reader: inout (data: Data, offset: Data.Index)) throws -> Double {
+    return Double(bitPattern: try readInt(&reader))
 }
 
 // Indicates if the offset has reached the end of the buffer.
-private func hasRemaining(_ reader: (data: Data, offset: Data.Index)) -> Bool {
-  return reader.offset < reader.data.count
+fileprivate func hasRemaining(_ reader: (data: Data, offset: Data.Index)) -> Bool {
+    return reader.offset < reader.data.count
 }
 
 // Define writer functionality.  Normally this would be defined in a class or
 // struct, but we use standalone functions instead in order to make external
 // types work.  See the above discussion on Readers for details.
 
-private func createWriter() -> [UInt8] {
-  return []
+fileprivate func createWriter() -> [UInt8] {
+    return []
 }
 
-private func writeBytes<S>(_ writer: inout [UInt8], _ byteArr: S)
-where S: Sequence, S.Element == UInt8 {
-  writer.append(contentsOf: byteArr)
+fileprivate func writeBytes<S>(_ writer: inout [UInt8], _ byteArr: S) where S: Sequence, S.Element == UInt8 {
+    writer.append(contentsOf: byteArr)
 }
 
 // Writes an integer in big-endian order.
 //
 // Warning: make sure what you are trying to write
 // is in the correct type!
-private func writeInt<T: FixedWidthInteger>(_ writer: inout [UInt8], _ value: T) {
-  var value = value.bigEndian
-  withUnsafeBytes(of: &value) { writer.append(contentsOf: $0) }
+fileprivate func writeInt<T: FixedWidthInteger>(_ writer: inout [UInt8], _ value: T) {
+    var value = value.bigEndian
+    withUnsafeBytes(of: &value) { writer.append(contentsOf: $0) }
 }
 
-private func writeFloat(_ writer: inout [UInt8], _ value: Float) {
-  writeInt(&writer, value.bitPattern)
+fileprivate func writeFloat(_ writer: inout [UInt8], _ value: Float) {
+    writeInt(&writer, value.bitPattern)
 }
 
-private func writeDouble(_ writer: inout [UInt8], _ value: Double) {
-  writeInt(&writer, value.bitPattern)
+fileprivate func writeDouble(_ writer: inout [UInt8], _ value: Double) {
+    writeInt(&writer, value.bitPattern)
 }
 
 // Protocol for types that transfer other types across the FFI. This is
 // analogous to the Rust trait of the same name.
-private protocol FfiConverter {
-  associatedtype FfiType
-  associatedtype SwiftType
+fileprivate protocol FfiConverter {
+    associatedtype FfiType
+    associatedtype SwiftType
 
-  static func lift(_ value: FfiType) throws -> SwiftType
-  static func lower(_ value: SwiftType) -> FfiType
-  static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType
-  static func write(_ value: SwiftType, into buf: inout [UInt8])
+    static func lift(_ value: FfiType) throws -> SwiftType
+    static func lower(_ value: SwiftType) -> FfiType
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType
+    static func write(_ value: SwiftType, into buf: inout [UInt8])
 }
 
 // Types conforming to `Primitive` pass themselves directly over the FFI.
-private protocol FfiConverterPrimitive: FfiConverter where FfiType == SwiftType {}
+fileprivate protocol FfiConverterPrimitive: FfiConverter where FfiType == SwiftType { }
 
 extension FfiConverterPrimitive {
-  public static func lift(_ value: FfiType) throws -> SwiftType {
-    return value
-  }
+    public static func lift(_ value: FfiType) throws -> SwiftType {
+        return value
+    }
 
-  public static func lower(_ value: SwiftType) -> FfiType {
-    return value
-  }
+    public static func lower(_ value: SwiftType) -> FfiType {
+        return value
+    }
 }
 
 // Types conforming to `FfiConverterRustBuffer` lift and lower into a `RustBuffer`.
 // Used for complex types where it's hard to write a custom lift/lower.
-private protocol FfiConverterRustBuffer: FfiConverter where FfiType == RustBuffer {}
+fileprivate protocol FfiConverterRustBuffer: FfiConverter where FfiType == RustBuffer {}
 
 extension FfiConverterRustBuffer {
-  public static func lift(_ buf: RustBuffer) throws -> SwiftType {
-    var reader = createReader(data: Data(rustBuffer: buf))
-    let value = try read(from: &reader)
-    if hasRemaining(reader) {
-      throw UniffiInternalError.incompleteData
+    public static func lift(_ buf: RustBuffer) throws -> SwiftType {
+        var reader = createReader(data: Data(rustBuffer: buf))
+        let value = try read(from: &reader)
+        if hasRemaining(reader) {
+            throw UniffiInternalError.incompleteData
+        }
+        buf.deallocate()
+        return value
     }
-    buf.deallocate()
-    return value
-  }
 
-  public static func lower(_ value: SwiftType) -> RustBuffer {
-    var writer = createWriter()
-    write(value, into: &writer)
-    return RustBuffer(bytes: writer)
-  }
+    public static func lower(_ value: SwiftType) -> RustBuffer {
+          var writer = createWriter()
+          write(value, into: &writer)
+          return RustBuffer(bytes: writer)
+    }
 }
 // An error type for FFI errors. These errors occur at the UniFFI level, not
 // the library level.
-private enum UniffiInternalError: LocalizedError {
-  case bufferOverflow
-  case incompleteData
-  case unexpectedOptionalTag
-  case unexpectedEnumCase
-  case unexpectedNullPointer
-  case unexpectedRustCallStatusCode
-  case unexpectedRustCallError
-  case unexpectedStaleHandle
-  case rustPanic(_ message: String)
+fileprivate enum UniffiInternalError: LocalizedError {
+    case bufferOverflow
+    case incompleteData
+    case unexpectedOptionalTag
+    case unexpectedEnumCase
+    case unexpectedNullPointer
+    case unexpectedRustCallStatusCode
+    case unexpectedRustCallError
+    case unexpectedStaleHandle
+    case rustPanic(_ message: String)
 
-  public var errorDescription: String? {
-    switch self {
-    case .bufferOverflow: return "Reading the requested value would read past the end of the buffer"
-    case .incompleteData: return "The buffer still has data after lifting its containing value"
-    case .unexpectedOptionalTag: return "Unexpected optional tag; should be 0 or 1"
-    case .unexpectedEnumCase: return "Raw enum value doesn't match any cases"
-    case .unexpectedNullPointer: return "Raw pointer value was null"
-    case .unexpectedRustCallStatusCode: return "Unexpected RustCallStatus code"
-    case .unexpectedRustCallError: return "CALL_ERROR but no errorClass specified"
-    case .unexpectedStaleHandle: return "The object in the handle map has been dropped already"
-    case .rustPanic(let message): return message
+    public var errorDescription: String? {
+        switch self {
+        case .bufferOverflow: return "Reading the requested value would read past the end of the buffer"
+        case .incompleteData: return "The buffer still has data after lifting its containing value"
+        case .unexpectedOptionalTag: return "Unexpected optional tag; should be 0 or 1"
+        case .unexpectedEnumCase: return "Raw enum value doesn't match any cases"
+        case .unexpectedNullPointer: return "Raw pointer value was null"
+        case .unexpectedRustCallStatusCode: return "Unexpected RustCallStatus code"
+        case .unexpectedRustCallError: return "CALL_ERROR but no errorClass specified"
+        case .unexpectedStaleHandle: return "The object in the handle map has been dropped already"
+        case let .rustPanic(message): return message
+        }
     }
-  }
 }
 
-extension NSLock {
-  fileprivate func withLock<T>(f: () throws -> T) rethrows -> T {
-    self.lock()
-    defer { self.unlock() }
-    return try f()
-  }
+fileprivate extension NSLock {
+    func withLock<T>(f: () throws -> T) rethrows -> T {
+        self.lock()
+        defer { self.unlock() }
+        return try f()
+    }
 }
 
-private let CALL_SUCCESS: Int8 = 0
-private let CALL_ERROR: Int8 = 1
-private let CALL_UNEXPECTED_ERROR: Int8 = 2
-private let CALL_CANCELLED: Int8 = 3
+fileprivate let CALL_SUCCESS: Int8 = 0
+fileprivate let CALL_ERROR: Int8 = 1
+fileprivate let CALL_UNEXPECTED_ERROR: Int8 = 2
+fileprivate let CALL_CANCELLED: Int8 = 3
 
-extension RustCallStatus {
-  fileprivate init() {
-    self.init(
-      code: CALL_SUCCESS,
-      errorBuf: RustBuffer.init(
-        capacity: 0,
-        len: 0,
-        data: nil
-      )
-    )
-  }
+fileprivate extension RustCallStatus {
+    init() {
+        self.init(
+            code: CALL_SUCCESS,
+            errorBuf: RustBuffer.init(
+                capacity: 0,
+                len: 0,
+                data: nil
+            )
+        )
+    }
 }
 
 private func rustCall<T>(_ callback: (UnsafeMutablePointer<RustCallStatus>) -> T) throws -> T {
-  let neverThrow: ((RustBuffer) throws -> Never)? = nil
-  return try makeRustCall(callback, errorHandler: neverThrow)
+    let neverThrow: ((RustBuffer) throws -> Never)? = nil
+    return try makeRustCall(callback, errorHandler: neverThrow)
 }
 
 private func rustCallWithError<T, E: Swift.Error>(
-  _ errorHandler: @escaping (RustBuffer) throws -> E,
-  _ callback: (UnsafeMutablePointer<RustCallStatus>) -> T
-) throws -> T {
-  try makeRustCall(callback, errorHandler: errorHandler)
+    _ errorHandler: @escaping (RustBuffer) throws -> E,
+    _ callback: (UnsafeMutablePointer<RustCallStatus>) -> T) throws -> T {
+    try makeRustCall(callback, errorHandler: errorHandler)
 }
 
 private func makeRustCall<T, E: Swift.Error>(
-  _ callback: (UnsafeMutablePointer<RustCallStatus>) -> T,
-  errorHandler: ((RustBuffer) throws -> E)?
+    _ callback: (UnsafeMutablePointer<RustCallStatus>) -> T,
+    errorHandler: ((RustBuffer) throws -> E)?
 ) throws -> T {
-  uniffiEnsureInitialized()
-  var callStatus = RustCallStatus.init()
-  let returnedVal = callback(&callStatus)
-  try uniffiCheckCallStatus(callStatus: callStatus, errorHandler: errorHandler)
-  return returnedVal
+    uniffiEnsureInitialized()
+    var callStatus = RustCallStatus.init()
+    let returnedVal = callback(&callStatus)
+    try uniffiCheckCallStatus(callStatus: callStatus, errorHandler: errorHandler)
+    return returnedVal
 }
 
 private func uniffiCheckCallStatus<E: Swift.Error>(
-  callStatus: RustCallStatus,
-  errorHandler: ((RustBuffer) throws -> E)?
+    callStatus: RustCallStatus,
+    errorHandler: ((RustBuffer) throws -> E)?
 ) throws {
-  switch callStatus.code {
-  case CALL_SUCCESS:
-    return
+    switch callStatus.code {
+        case CALL_SUCCESS:
+            return
 
-  case CALL_ERROR:
-    if let errorHandler = errorHandler {
-      throw try errorHandler(callStatus.errorBuf)
-    } else {
-      callStatus.errorBuf.deallocate()
-      throw UniffiInternalError.unexpectedRustCallError
+        case CALL_ERROR:
+            if let errorHandler = errorHandler {
+                throw try errorHandler(callStatus.errorBuf)
+            } else {
+                callStatus.errorBuf.deallocate()
+                throw UniffiInternalError.unexpectedRustCallError
+            }
+
+        case CALL_UNEXPECTED_ERROR:
+            // When the rust code sees a panic, it tries to construct a RustBuffer
+            // with the message.  But if that code panics, then it just sends back
+            // an empty buffer.
+            if callStatus.errorBuf.len > 0 {
+                throw UniffiInternalError.rustPanic(try FfiConverterString.lift(callStatus.errorBuf))
+            } else {
+                callStatus.errorBuf.deallocate()
+                throw UniffiInternalError.rustPanic("Rust panic")
+            }
+
+        case CALL_CANCELLED:
+            fatalError("Cancellation not supported yet")
+
+        default:
+            throw UniffiInternalError.unexpectedRustCallStatusCode
     }
-
-  case CALL_UNEXPECTED_ERROR:
-    // When the rust code sees a panic, it tries to construct a RustBuffer
-    // with the message.  But if that code panics, then it just sends back
-    // an empty buffer.
-    if callStatus.errorBuf.len > 0 {
-      throw UniffiInternalError.rustPanic(try FfiConverterString.lift(callStatus.errorBuf))
-    } else {
-      callStatus.errorBuf.deallocate()
-      throw UniffiInternalError.rustPanic("Rust panic")
-    }
-
-  case CALL_CANCELLED:
-    fatalError("Cancellation not supported yet")
-
-  default:
-    throw UniffiInternalError.unexpectedRustCallStatusCode
-  }
 }
 
 private func uniffiTraitInterfaceCall<T>(
-  callStatus: UnsafeMutablePointer<RustCallStatus>,
-  makeCall: () throws -> T,
-  writeReturn: (T) -> Void
+    callStatus: UnsafeMutablePointer<RustCallStatus>,
+    makeCall: () throws -> T,
+    writeReturn: (T) -> ()
 ) {
-  do {
-    try writeReturn(makeCall())
-  } catch let error {
-    callStatus.pointee.code = CALL_UNEXPECTED_ERROR
-    callStatus.pointee.errorBuf = FfiConverterString.lower(String(describing: error))
-  }
+    do {
+        try writeReturn(makeCall())
+    } catch let error {
+        callStatus.pointee.code = CALL_UNEXPECTED_ERROR
+        callStatus.pointee.errorBuf = FfiConverterString.lower(String(describing: error))
+    }
 }
 
 private func uniffiTraitInterfaceCallWithError<T, E>(
-  callStatus: UnsafeMutablePointer<RustCallStatus>,
-  makeCall: () throws -> T,
-  writeReturn: (T) -> Void,
-  lowerError: (E) -> RustBuffer
+    callStatus: UnsafeMutablePointer<RustCallStatus>,
+    makeCall: () throws -> T,
+    writeReturn: (T) -> (),
+    lowerError: (E) -> RustBuffer
 ) {
-  do {
-    try writeReturn(makeCall())
-  } catch let error as E {
-    callStatus.pointee.code = CALL_ERROR
-    callStatus.pointee.errorBuf = lowerError(error)
-  } catch {
-    callStatus.pointee.code = CALL_UNEXPECTED_ERROR
-    callStatus.pointee.errorBuf = FfiConverterString.lower(String(describing: error))
-  }
+    do {
+        try writeReturn(makeCall())
+    } catch let error as E {
+        callStatus.pointee.code = CALL_ERROR
+        callStatus.pointee.errorBuf = lowerError(error)
+    } catch {
+        callStatus.pointee.code = CALL_UNEXPECTED_ERROR
+        callStatus.pointee.errorBuf = FfiConverterString.lower(String(describing: error))
+    }
 }
-private class UniffiHandleMap<T> {
-  private var map: [UInt64: T] = [:]
-  private let lock = NSLock()
-  private var currentHandle: UInt64 = 1
+fileprivate class UniffiHandleMap<T> {
+    private var map: [UInt64: T] = [:]
+    private let lock = NSLock()
+    private var currentHandle: UInt64 = 1
 
-  func insert(obj: T) -> UInt64 {
-    lock.withLock {
-      let handle = currentHandle
-      currentHandle += 1
-      map[handle] = obj
-      return handle
+    func insert(obj: T) -> UInt64 {
+        lock.withLock {
+            let handle = currentHandle
+            currentHandle += 1
+            map[handle] = obj
+            return handle
+        }
     }
-  }
 
-  func get(handle: UInt64) throws -> T {
-    try lock.withLock {
-      guard let obj = map[handle] else {
-        throw UniffiInternalError.unexpectedStaleHandle
-      }
-      return obj
+     func get(handle: UInt64) throws -> T {
+        try lock.withLock {
+            guard let obj = map[handle] else {
+                throw UniffiInternalError.unexpectedStaleHandle
+            }
+            return obj
+        }
     }
-  }
 
-  @discardableResult
-  func remove(handle: UInt64) throws -> T {
-    try lock.withLock {
-      guard let obj = map.removeValue(forKey: handle) else {
-        throw UniffiInternalError.unexpectedStaleHandle
-      }
-      return obj
+    @discardableResult
+    func remove(handle: UInt64) throws -> T {
+        try lock.withLock {
+            guard let obj = map.removeValue(forKey: handle) else {
+                throw UniffiInternalError.unexpectedStaleHandle
+            }
+            return obj
+        }
     }
-  }
 
-  var count: Int {
-    map.count
-  }
+    var count: Int {
+        get {
+            map.count
+        }
+    }
 }
+
 
 // Public interface members begin here.
 
-private struct FfiConverterBool: FfiConverter {
-  typealias FfiType = Int8
-  typealias SwiftType = Bool
 
-  public static func lift(_ value: Int8) throws -> Bool {
-    return value != 0
-  }
+fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
+    typealias FfiType = UInt64
+    typealias SwiftType = UInt64
 
-  public static func lower(_ value: Bool) -> Int8 {
-    return value ? 1 : 0
-  }
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt64 {
+        return try lift(readInt(&buf))
+    }
 
-  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Bool {
-    return try lift(readInt(&buf))
-  }
-
-  public static func write(_ value: Bool, into buf: inout [UInt8]) {
-    writeInt(&buf, lower(value))
-  }
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
 }
 
-private struct FfiConverterString: FfiConverter {
-  typealias SwiftType = String
-  typealias FfiType = RustBuffer
+fileprivate struct FfiConverterBool : FfiConverter {
+    typealias FfiType = Int8
+    typealias SwiftType = Bool
 
-  public static func lift(_ value: RustBuffer) throws -> String {
-    defer {
-      value.deallocate()
+    public static func lift(_ value: Int8) throws -> Bool {
+        return value != 0
     }
-    if value.data == nil {
-      return String()
+
+    public static func lower(_ value: Bool) -> Int8 {
+        return value ? 1 : 0
     }
-    let bytes = UnsafeBufferPointer<UInt8>(start: value.data!, count: Int(value.len))
-    return String(bytes: bytes, encoding: String.Encoding.utf8)!
-  }
 
-  public static func lower(_ value: String) -> RustBuffer {
-    return value.utf8CString.withUnsafeBufferPointer { ptr in
-      // The swift string gives us int8_t, we want uint8_t.
-      ptr.withMemoryRebound(to: UInt8.self) { ptr in
-        // The swift string gives us a trailing null byte, we don't want it.
-        let buf = UnsafeBufferPointer(rebasing: ptr.prefix(upTo: ptr.count - 1))
-        return RustBuffer.from(buf)
-      }
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Bool {
+        return try lift(readInt(&buf))
     }
-  }
 
-  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> String {
-    let len: Int32 = try readInt(&buf)
-    return String(bytes: try readBytes(&buf, count: Int(len)), encoding: String.Encoding.utf8)!
-  }
-
-  public static func write(_ value: String, into buf: inout [UInt8]) {
-    let len = Int32(value.utf8.count)
-    writeInt(&buf, len)
-    writeBytes(&buf, value.utf8)
-  }
+    public static func write(_ value: Bool, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
 }
 
-public protocol AuthTokenProvider: AnyObject {
+fileprivate struct FfiConverterString: FfiConverter {
+    typealias SwiftType = String
+    typealias FfiType = RustBuffer
 
-  func fetchToken(forceRefresh: Bool) async throws -> String?
+    public static func lift(_ value: RustBuffer) throws -> String {
+        defer {
+            value.deallocate()
+        }
+        if value.data == nil {
+            return String()
+        }
+        let bytes = UnsafeBufferPointer<UInt8>(start: value.data!, count: Int(value.len))
+        return String(bytes: bytes, encoding: String.Encoding.utf8)!
+    }
 
+    public static func lower(_ value: String) -> RustBuffer {
+        return value.utf8CString.withUnsafeBufferPointer { ptr in
+            // The swift string gives us int8_t, we want uint8_t.
+            ptr.withMemoryRebound(to: UInt8.self) { ptr in
+                // The swift string gives us a trailing null byte, we don't want it.
+                let buf = UnsafeBufferPointer(rebasing: ptr.prefix(upTo: ptr.count - 1))
+                return RustBuffer.from(buf)
+            }
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> String {
+        let len: Int32 = try readInt(&buf)
+        return String(bytes: try readBytes(&buf, count: Int(len)), encoding: String.Encoding.utf8)!
+    }
+
+    public static func write(_ value: String, into buf: inout [UInt8]) {
+        let len = Int32(value.utf8.count)
+        writeInt(&buf, len)
+        writeBytes(&buf, value.utf8)
+    }
+}
+
+
+
+
+public protocol AuthTokenProvider : AnyObject {
+    
+    func fetchToken(forceRefresh: Bool) async throws  -> String?
+    
 }
 
 open class AuthTokenProviderImpl:
-  AuthTokenProvider
-{
-  fileprivate let pointer: UnsafeMutableRawPointer!
+    AuthTokenProvider {
+    fileprivate let pointer: UnsafeMutableRawPointer!
 
-  /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
-  public struct NoPointer {
-    public init() {}
-  }
-
-  // TODO: We'd like this to be `private` but for Swifty reasons,
-  // we can't implement `FfiConverter` without making this `required` and we can't
-  // make it `required` without making it `public`.
-  required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
-    self.pointer = pointer
-  }
-
-  /// This constructor can be used to instantiate a fake object.
-  /// - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-  ///
-  /// - Warning:
-  ///     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
-  public init(noPointer: NoPointer) {
-    self.pointer = nil
-  }
-
-  public func uniffiClonePointer() -> UnsafeMutableRawPointer {
-    return try! rustCall { uniffi_convexmobile_fn_clone_authtokenprovider(self.pointer, $0) }
-  }
-  // No primary constructor declared for this class.
-
-  deinit {
-    guard let pointer = pointer else {
-      return
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+    public struct NoPointer {
+        public init() {}
     }
 
-    try! rustCall { uniffi_convexmobile_fn_free_authtokenprovider(pointer, $0) }
-  }
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+    required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
+        self.pointer = pointer
+    }
 
-  open func fetchToken(forceRefresh: Bool) async throws -> String? {
+    /// This constructor can be used to instantiate a fake object.
+    /// - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    ///
+    /// - Warning:
+    ///     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+    public init(noPointer: NoPointer) {
+        self.pointer = nil
+    }
+
+    public func uniffiClonePointer() -> UnsafeMutableRawPointer {
+        return try! rustCall { uniffi_convexmobile_fn_clone_authtokenprovider(self.pointer, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        guard let pointer = pointer else {
+            return
+        }
+
+        try! rustCall { uniffi_convexmobile_fn_free_authtokenprovider(pointer, $0) }
+    }
+
+    
+
+    
+open func fetchToken(forceRefresh: Bool)async throws  -> String? {
     return
-      try await uniffiRustCallAsync(
-        rustFutureFunc: {
-          uniffi_convexmobile_fn_method_authtokenprovider_fetch_token(
-            self.uniffiClonePointer(),
-            FfiConverterBool.lower(forceRefresh)
-          )
-        },
-        pollFunc: ffi_convexmobile_rust_future_poll_rust_buffer,
-        completeFunc: ffi_convexmobile_rust_future_complete_rust_buffer,
-        freeFunc: ffi_convexmobile_rust_future_free_rust_buffer,
-        liftFunc: FfiConverterOptionString.lift,
-        errorHandler: FfiConverterTypeClientError.lift
-      )
-  }
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_convexmobile_fn_method_authtokenprovider_fetch_token(
+                    self.uniffiClonePointer(),
+                    FfiConverterBool.lower(forceRefresh)
+                )
+            },
+            pollFunc: ffi_convexmobile_rust_future_poll_rust_buffer,
+            completeFunc: ffi_convexmobile_rust_future_complete_rust_buffer,
+            freeFunc: ffi_convexmobile_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionString.lift,
+            errorHandler: FfiConverterTypeClientError.lift
+        )
+}
+    
 
 }
 // Magic number for the Rust proxy to call using the same mechanism as every other method,
@@ -515,1187 +532,1699 @@ private let UNIFFI_CALLBACK_ERROR: Int32 = 1
 private let UNIFFI_CALLBACK_UNEXPECTED_ERROR: Int32 = 2
 
 // Put the implementation in a struct so we don't pollute the top-level namespace
-private struct UniffiCallbackInterfaceAuthTokenProvider {
+fileprivate struct UniffiCallbackInterfaceAuthTokenProvider {
 
-  // Create the VTable using a series of closures.
-  // Swift automatically converts these into C callback functions.
-  static var vtable: UniffiVTableCallbackInterfaceAuthTokenProvider =
-    UniffiVTableCallbackInterfaceAuthTokenProvider(
-      fetchToken: {
-        (
-          uniffiHandle: UInt64,
-          forceRefresh: Int8,
-          uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
-          uniffiCallbackData: UInt64,
-          uniffiOutReturn: UnsafeMutablePointer<UniffiForeignFuture>
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    static var vtable: UniffiVTableCallbackInterfaceAuthTokenProvider = UniffiVTableCallbackInterfaceAuthTokenProvider(
+        fetchToken: { (
+            uniffiHandle: UInt64,
+            forceRefresh: Int8,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
+            uniffiCallbackData: UInt64,
+            uniffiOutReturn: UnsafeMutablePointer<UniffiForeignFuture>
         ) in
-        let makeCall = {
-          () async throws -> String? in
-          guard
-            let uniffiObj = try? FfiConverterTypeAuthTokenProvider.handleMap.get(
-              handle: uniffiHandle)
-          else {
-            throw UniffiInternalError.unexpectedStaleHandle
-          }
-          return try await uniffiObj.fetchToken(
-            forceRefresh: try FfiConverterBool.lift(forceRefresh)
-          )
-        }
+            let makeCall = {
+                () async throws -> String? in
+                guard let uniffiObj = try? FfiConverterTypeAuthTokenProvider.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return try await uniffiObj.fetchToken(
+                     forceRefresh: try FfiConverterBool.lift(forceRefresh)
+                )
+            }
 
-        let uniffiHandleSuccess = { (returnValue: String?) in
-          uniffiFutureCallback(
-            uniffiCallbackData,
-            UniffiForeignFutureStructRustBuffer(
-              returnValue: FfiConverterOptionString.lower(returnValue),
-              callStatus: RustCallStatus()
+            let uniffiHandleSuccess = { (returnValue: String?) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureStructRustBuffer(
+                        returnValue: FfiConverterOptionString.lower(returnValue),
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureStructRustBuffer(
+                        returnValue: RustBuffer.empty(),
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            let uniffiForeignFuture = uniffiTraitInterfaceCallAsyncWithError(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                lowerError: FfiConverterTypeClientError.lower
             )
-          )
+            uniffiOutReturn.pointee = uniffiForeignFuture
+        },
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            let result = try? FfiConverterTypeAuthTokenProvider.handleMap.remove(handle: uniffiHandle)
+            if result == nil {
+                print("Uniffi callback interface AuthTokenProvider: handle missing in uniffiFree")
+            }
         }
-        let uniffiHandleError = { (statusCode, errorBuf) in
-          uniffiFutureCallback(
-            uniffiCallbackData,
-            UniffiForeignFutureStructRustBuffer(
-              returnValue: RustBuffer.empty(),
-              callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
-            )
-          )
-        }
-        let uniffiForeignFuture = uniffiTraitInterfaceCallAsyncWithError(
-          makeCall: makeCall,
-          handleSuccess: uniffiHandleSuccess,
-          handleError: uniffiHandleError,
-          lowerError: FfiConverterTypeClientError.lower
-        )
-        uniffiOutReturn.pointee = uniffiForeignFuture
-      },
-      uniffiFree: { (uniffiHandle: UInt64) -> Void in
-        let result = try? FfiConverterTypeAuthTokenProvider.handleMap.remove(handle: uniffiHandle)
-        if result == nil {
-          print("Uniffi callback interface AuthTokenProvider: handle missing in uniffiFree")
-        }
-      }
     )
 }
 
 private func uniffiCallbackInitAuthTokenProvider() {
-  uniffi_convexmobile_fn_init_callback_vtable_authtokenprovider(
-    &UniffiCallbackInterfaceAuthTokenProvider.vtable)
+    uniffi_convexmobile_fn_init_callback_vtable_authtokenprovider(&UniffiCallbackInterfaceAuthTokenProvider.vtable)
 }
 
 public struct FfiConverterTypeAuthTokenProvider: FfiConverter {
-  fileprivate static var handleMap = UniffiHandleMap<AuthTokenProvider>()
+    fileprivate static var handleMap = UniffiHandleMap<AuthTokenProvider>()
 
-  typealias FfiType = UnsafeMutableRawPointer
-  typealias SwiftType = AuthTokenProvider
+    typealias FfiType = UnsafeMutableRawPointer
+    typealias SwiftType = AuthTokenProvider
 
-  public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> AuthTokenProvider {
-    return AuthTokenProviderImpl(unsafeFromRawPointer: pointer)
-  }
-
-  public static func lower(_ value: AuthTokenProvider) -> UnsafeMutableRawPointer {
-    guard
-      let ptr = UnsafeMutableRawPointer(
-        bitPattern: UInt(truncatingIfNeeded: handleMap.insert(obj: value)))
-    else {
-      fatalError("Cast to UnsafeMutableRawPointer failed")
+    public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> AuthTokenProvider {
+        return AuthTokenProviderImpl(unsafeFromRawPointer: pointer)
     }
-    return ptr
-  }
 
-  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws
-    -> AuthTokenProvider
-  {
-    let v: UInt64 = try readInt(&buf)
-    // The Rust code won't compile if a pointer won't fit in a UInt64.
-    // We have to go via `UInt` because that's the thing that's the size of a pointer.
-    let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
-    if ptr == nil {
-      throw UniffiInternalError.unexpectedNullPointer
+    public static func lower(_ value: AuthTokenProvider) -> UnsafeMutableRawPointer {
+        guard let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: handleMap.insert(obj: value))) else {
+            fatalError("Cast to UnsafeMutableRawPointer failed")
+        }
+        return ptr
     }
-    return try lift(ptr!)
-  }
 
-  public static func write(_ value: AuthTokenProvider, into buf: inout [UInt8]) {
-    // This fiddling is because `Int` is the thing that's the same size as a pointer.
-    // The Rust code won't compile if a pointer won't fit in a `UInt64`.
-    writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
-  }
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AuthTokenProvider {
+        let v: UInt64 = try readInt(&buf)
+        // The Rust code won't compile if a pointer won't fit in a UInt64.
+        // We have to go via `UInt` because that's the thing that's the size of a pointer.
+        let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
+        if (ptr == nil) {
+            throw UniffiInternalError.unexpectedNullPointer
+        }
+        return try lift(ptr!)
+    }
+
+    public static func write(_ value: AuthTokenProvider, into buf: inout [UInt8]) {
+        // This fiddling is because `Int` is the thing that's the same size as a pointer.
+        // The Rust code won't compile if a pointer won't fit in a `UInt64`.
+        writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
+    }
 }
 
-public func FfiConverterTypeAuthTokenProvider_lift(_ pointer: UnsafeMutableRawPointer) throws
-  -> AuthTokenProvider
-{
-  return try FfiConverterTypeAuthTokenProvider.lift(pointer)
+
+
+
+public func FfiConverterTypeAuthTokenProvider_lift(_ pointer: UnsafeMutableRawPointer) throws -> AuthTokenProvider {
+    return try FfiConverterTypeAuthTokenProvider.lift(pointer)
 }
 
-public func FfiConverterTypeAuthTokenProvider_lower(_ value: AuthTokenProvider)
-  -> UnsafeMutableRawPointer
-{
-  return FfiConverterTypeAuthTokenProvider.lower(value)
+public func FfiConverterTypeAuthTokenProvider_lower(_ value: AuthTokenProvider) -> UnsafeMutableRawPointer {
+    return FfiConverterTypeAuthTokenProvider.lower(value)
 }
 
-public protocol MobileConvexClientProtocol: AnyObject {
 
-  func action(name: String, args: [String: String]) async throws -> String
 
-  func mutation(name: String, args: [String: String]) async throws -> String
 
-  func query(name: String, args: [String: String]) async throws -> String
-
-  func setAuth(token: String?) async throws
-
-  func setAuthCallback(provider: AuthTokenProvider?) async throws
-
-  func subscribe(name: String, args: [String: String], subscriber: QuerySubscriber) async throws
-    -> SubscriptionHandle
-
+public protocol MobileConvexClientProtocol : AnyObject {
+    
+    func action(name: String, args: [String: String]) async throws  -> String
+    
+    func mutation(name: String, args: [String: String]) async throws  -> String
+    
+    func mutationWithOptimisticUpdate(name: String, args: [String: String], optimisticUpdate: MobileOptimisticUpdate) async throws  -> String
+    
+    func query(name: String, args: [String: String]) async throws  -> String
+    
+    func setAuth(token: String?) async throws 
+    
+    func setAuthCallback(provider: AuthTokenProvider?) async throws 
+    
+    func subscribe(name: String, args: [String: String], subscriber: QuerySubscriber) async throws  -> SubscriptionHandle
+    
 }
 
 open class MobileConvexClient:
-  MobileConvexClientProtocol
-{
-  fileprivate let pointer: UnsafeMutableRawPointer!
+    MobileConvexClientProtocol {
+    fileprivate let pointer: UnsafeMutableRawPointer!
 
-  /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
-  public struct NoPointer {
-    public init() {}
-  }
-
-  // TODO: We'd like this to be `private` but for Swifty reasons,
-  // we can't implement `FfiConverter` without making this `required` and we can't
-  // make it `required` without making it `public`.
-  required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
-    self.pointer = pointer
-  }
-
-  /// This constructor can be used to instantiate a fake object.
-  /// - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-  ///
-  /// - Warning:
-  ///     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
-  public init(noPointer: NoPointer) {
-    self.pointer = nil
-  }
-
-  public func uniffiClonePointer() -> UnsafeMutableRawPointer {
-    return try! rustCall { uniffi_convexmobile_fn_clone_mobileconvexclient(self.pointer, $0) }
-  }
-  public convenience init(
-    deploymentUrl: String, clientId: String, webSocketStateSubscriber: WebSocketStateSubscriber?
-  ) {
-    let pointer =
-      try! rustCall {
-        uniffi_convexmobile_fn_constructor_mobileconvexclient_new(
-          FfiConverterString.lower(deploymentUrl),
-          FfiConverterString.lower(clientId),
-          FfiConverterOptionTypeWebSocketStateSubscriber.lower(webSocketStateSubscriber), $0
-        )
-      }
-    self.init(unsafeFromRawPointer: pointer)
-  }
-
-  deinit {
-    guard let pointer = pointer else {
-      return
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+    public struct NoPointer {
+        public init() {}
     }
 
-    try! rustCall { uniffi_convexmobile_fn_free_mobileconvexclient(pointer, $0) }
-  }
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+    required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
+        self.pointer = pointer
+    }
 
-  open func action(name: String, args: [String: String]) async throws -> String {
-    return
-      try await uniffiRustCallAsync(
-        rustFutureFunc: {
-          uniffi_convexmobile_fn_method_mobileconvexclient_action(
-            self.uniffiClonePointer(),
-            FfiConverterString.lower(name), FfiConverterDictionaryStringString.lower(args)
-          )
-        },
-        pollFunc: ffi_convexmobile_rust_future_poll_rust_buffer,
-        completeFunc: ffi_convexmobile_rust_future_complete_rust_buffer,
-        freeFunc: ffi_convexmobile_rust_future_free_rust_buffer,
-        liftFunc: FfiConverterString.lift,
-        errorHandler: FfiConverterTypeClientError.lift
-      )
-  }
+    /// This constructor can be used to instantiate a fake object.
+    /// - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    ///
+    /// - Warning:
+    ///     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+    public init(noPointer: NoPointer) {
+        self.pointer = nil
+    }
 
-  open func mutation(name: String, args: [String: String]) async throws -> String {
-    return
-      try await uniffiRustCallAsync(
-        rustFutureFunc: {
-          uniffi_convexmobile_fn_method_mobileconvexclient_mutation(
-            self.uniffiClonePointer(),
-            FfiConverterString.lower(name), FfiConverterDictionaryStringString.lower(args)
-          )
-        },
-        pollFunc: ffi_convexmobile_rust_future_poll_rust_buffer,
-        completeFunc: ffi_convexmobile_rust_future_complete_rust_buffer,
-        freeFunc: ffi_convexmobile_rust_future_free_rust_buffer,
-        liftFunc: FfiConverterString.lift,
-        errorHandler: FfiConverterTypeClientError.lift
-      )
-  }
+    public func uniffiClonePointer() -> UnsafeMutableRawPointer {
+        return try! rustCall { uniffi_convexmobile_fn_clone_mobileconvexclient(self.pointer, $0) }
+    }
+public convenience init(deploymentUrl: String, clientId: String, webSocketStateSubscriber: WebSocketStateSubscriber?, queryCache: QueryCacheConfig?) {
+    let pointer =
+        try! rustCall() {
+    uniffi_convexmobile_fn_constructor_mobileconvexclient_new(
+        FfiConverterString.lower(deploymentUrl),
+        FfiConverterString.lower(clientId),
+        FfiConverterOptionTypeWebSocketStateSubscriber.lower(webSocketStateSubscriber),
+        FfiConverterOptionTypeQueryCacheConfig.lower(queryCache),$0
+    )
+}
+    self.init(unsafeFromRawPointer: pointer)
+}
 
-  open func query(name: String, args: [String: String]) async throws -> String {
-    return
-      try await uniffiRustCallAsync(
-        rustFutureFunc: {
-          uniffi_convexmobile_fn_method_mobileconvexclient_query(
-            self.uniffiClonePointer(),
-            FfiConverterString.lower(name), FfiConverterDictionaryStringString.lower(args)
-          )
-        },
-        pollFunc: ffi_convexmobile_rust_future_poll_rust_buffer,
-        completeFunc: ffi_convexmobile_rust_future_complete_rust_buffer,
-        freeFunc: ffi_convexmobile_rust_future_free_rust_buffer,
-        liftFunc: FfiConverterString.lift,
-        errorHandler: FfiConverterTypeClientError.lift
-      )
-  }
+    deinit {
+        guard let pointer = pointer else {
+            return
+        }
 
-  open func setAuth(token: String?) async throws {
-    return
-      try await uniffiRustCallAsync(
-        rustFutureFunc: {
-          uniffi_convexmobile_fn_method_mobileconvexclient_set_auth(
-            self.uniffiClonePointer(),
-            FfiConverterOptionString.lower(token)
-          )
-        },
-        pollFunc: ffi_convexmobile_rust_future_poll_void,
-        completeFunc: ffi_convexmobile_rust_future_complete_void,
-        freeFunc: ffi_convexmobile_rust_future_free_void,
-        liftFunc: { $0 },
-        errorHandler: FfiConverterTypeClientError.lift
-      )
-  }
+        try! rustCall { uniffi_convexmobile_fn_free_mobileconvexclient(pointer, $0) }
+    }
 
-  open func setAuthCallback(provider: AuthTokenProvider?) async throws {
-    return
-      try await uniffiRustCallAsync(
-        rustFutureFunc: {
-          uniffi_convexmobile_fn_method_mobileconvexclient_set_auth_callback(
-            self.uniffiClonePointer(),
-            FfiConverterOptionTypeAuthTokenProvider.lower(provider)
-          )
-        },
-        pollFunc: ffi_convexmobile_rust_future_poll_void,
-        completeFunc: ffi_convexmobile_rust_future_complete_void,
-        freeFunc: ffi_convexmobile_rust_future_free_void,
-        liftFunc: { $0 },
-        errorHandler: FfiConverterTypeClientError.lift
-      )
-  }
+    
 
-  open func subscribe(name: String, args: [String: String], subscriber: QuerySubscriber)
-    async throws -> SubscriptionHandle
-  {
+    
+open func action(name: String, args: [String: String])async throws  -> String {
     return
-      try await uniffiRustCallAsync(
-        rustFutureFunc: {
-          uniffi_convexmobile_fn_method_mobileconvexclient_subscribe(
-            self.uniffiClonePointer(),
-            FfiConverterString.lower(name), FfiConverterDictionaryStringString.lower(args),
-            FfiConverterTypeQuerySubscriber.lower(subscriber)
-          )
-        },
-        pollFunc: ffi_convexmobile_rust_future_poll_pointer,
-        completeFunc: ffi_convexmobile_rust_future_complete_pointer,
-        freeFunc: ffi_convexmobile_rust_future_free_pointer,
-        liftFunc: FfiConverterTypeSubscriptionHandle.lift,
-        errorHandler: FfiConverterTypeClientError.lift
-      )
-  }
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_convexmobile_fn_method_mobileconvexclient_action(
+                    self.uniffiClonePointer(),
+                    FfiConverterString.lower(name),FfiConverterDictionaryStringString.lower(args)
+                )
+            },
+            pollFunc: ffi_convexmobile_rust_future_poll_rust_buffer,
+            completeFunc: ffi_convexmobile_rust_future_complete_rust_buffer,
+            freeFunc: ffi_convexmobile_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientError.lift
+        )
+}
+    
+open func mutation(name: String, args: [String: String])async throws  -> String {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_convexmobile_fn_method_mobileconvexclient_mutation(
+                    self.uniffiClonePointer(),
+                    FfiConverterString.lower(name),FfiConverterDictionaryStringString.lower(args)
+                )
+            },
+            pollFunc: ffi_convexmobile_rust_future_poll_rust_buffer,
+            completeFunc: ffi_convexmobile_rust_future_complete_rust_buffer,
+            freeFunc: ffi_convexmobile_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientError.lift
+        )
+}
+    
+open func mutationWithOptimisticUpdate(name: String, args: [String: String], optimisticUpdate: MobileOptimisticUpdate)async throws  -> String {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_convexmobile_fn_method_mobileconvexclient_mutation_with_optimistic_update(
+                    self.uniffiClonePointer(),
+                    FfiConverterString.lower(name),FfiConverterDictionaryStringString.lower(args),FfiConverterTypeMobileOptimisticUpdate.lower(optimisticUpdate)
+                )
+            },
+            pollFunc: ffi_convexmobile_rust_future_poll_rust_buffer,
+            completeFunc: ffi_convexmobile_rust_future_complete_rust_buffer,
+            freeFunc: ffi_convexmobile_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientError.lift
+        )
+}
+    
+open func query(name: String, args: [String: String])async throws  -> String {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_convexmobile_fn_method_mobileconvexclient_query(
+                    self.uniffiClonePointer(),
+                    FfiConverterString.lower(name),FfiConverterDictionaryStringString.lower(args)
+                )
+            },
+            pollFunc: ffi_convexmobile_rust_future_poll_rust_buffer,
+            completeFunc: ffi_convexmobile_rust_future_complete_rust_buffer,
+            freeFunc: ffi_convexmobile_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeClientError.lift
+        )
+}
+    
+open func setAuth(token: String?)async throws  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_convexmobile_fn_method_mobileconvexclient_set_auth(
+                    self.uniffiClonePointer(),
+                    FfiConverterOptionString.lower(token)
+                )
+            },
+            pollFunc: ffi_convexmobile_rust_future_poll_void,
+            completeFunc: ffi_convexmobile_rust_future_complete_void,
+            freeFunc: ffi_convexmobile_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeClientError.lift
+        )
+}
+    
+open func setAuthCallback(provider: AuthTokenProvider?)async throws  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_convexmobile_fn_method_mobileconvexclient_set_auth_callback(
+                    self.uniffiClonePointer(),
+                    FfiConverterOptionTypeAuthTokenProvider.lower(provider)
+                )
+            },
+            pollFunc: ffi_convexmobile_rust_future_poll_void,
+            completeFunc: ffi_convexmobile_rust_future_complete_void,
+            freeFunc: ffi_convexmobile_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeClientError.lift
+        )
+}
+    
+open func subscribe(name: String, args: [String: String], subscriber: QuerySubscriber)async throws  -> SubscriptionHandle {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_convexmobile_fn_method_mobileconvexclient_subscribe(
+                    self.uniffiClonePointer(),
+                    FfiConverterString.lower(name),FfiConverterDictionaryStringString.lower(args),FfiConverterTypeQuerySubscriber.lower(subscriber)
+                )
+            },
+            pollFunc: ffi_convexmobile_rust_future_poll_pointer,
+            completeFunc: ffi_convexmobile_rust_future_complete_pointer,
+            freeFunc: ffi_convexmobile_rust_future_free_pointer,
+            liftFunc: FfiConverterTypeSubscriptionHandle.lift,
+            errorHandler: FfiConverterTypeClientError.lift
+        )
+}
+    
 
 }
 
 public struct FfiConverterTypeMobileConvexClient: FfiConverter {
 
-  typealias FfiType = UnsafeMutableRawPointer
-  typealias SwiftType = MobileConvexClient
+    typealias FfiType = UnsafeMutableRawPointer
+    typealias SwiftType = MobileConvexClient
 
-  public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> MobileConvexClient {
-    return MobileConvexClient(unsafeFromRawPointer: pointer)
-  }
-
-  public static func lower(_ value: MobileConvexClient) -> UnsafeMutableRawPointer {
-    return value.uniffiClonePointer()
-  }
-
-  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws
-    -> MobileConvexClient
-  {
-    let v: UInt64 = try readInt(&buf)
-    // The Rust code won't compile if a pointer won't fit in a UInt64.
-    // We have to go via `UInt` because that's the thing that's the size of a pointer.
-    let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
-    if ptr == nil {
-      throw UniffiInternalError.unexpectedNullPointer
+    public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> MobileConvexClient {
+        return MobileConvexClient(unsafeFromRawPointer: pointer)
     }
-    return try lift(ptr!)
-  }
 
-  public static func write(_ value: MobileConvexClient, into buf: inout [UInt8]) {
-    // This fiddling is because `Int` is the thing that's the same size as a pointer.
-    // The Rust code won't compile if a pointer won't fit in a `UInt64`.
-    writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
-  }
+    public static func lower(_ value: MobileConvexClient) -> UnsafeMutableRawPointer {
+        return value.uniffiClonePointer()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MobileConvexClient {
+        let v: UInt64 = try readInt(&buf)
+        // The Rust code won't compile if a pointer won't fit in a UInt64.
+        // We have to go via `UInt` because that's the thing that's the size of a pointer.
+        let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
+        if (ptr == nil) {
+            throw UniffiInternalError.unexpectedNullPointer
+        }
+        return try lift(ptr!)
+    }
+
+    public static func write(_ value: MobileConvexClient, into buf: inout [UInt8]) {
+        // This fiddling is because `Int` is the thing that's the same size as a pointer.
+        // The Rust code won't compile if a pointer won't fit in a `UInt64`.
+        writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
+    }
 }
 
-public func FfiConverterTypeMobileConvexClient_lift(_ pointer: UnsafeMutableRawPointer) throws
-  -> MobileConvexClient
-{
-  return try FfiConverterTypeMobileConvexClient.lift(pointer)
+
+
+
+public func FfiConverterTypeMobileConvexClient_lift(_ pointer: UnsafeMutableRawPointer) throws -> MobileConvexClient {
+    return try FfiConverterTypeMobileConvexClient.lift(pointer)
 }
 
-public func FfiConverterTypeMobileConvexClient_lower(_ value: MobileConvexClient)
-  -> UnsafeMutableRawPointer
-{
-  return FfiConverterTypeMobileConvexClient.lower(value)
+public func FfiConverterTypeMobileConvexClient_lower(_ value: MobileConvexClient) -> UnsafeMutableRawPointer {
+    return FfiConverterTypeMobileConvexClient.lower(value)
 }
 
-public protocol QuerySubscriber: AnyObject {
 
-  func onError(message: String, value: String?)
 
-  func onUpdate(value: String)
 
+public protocol MobileOptimisticLocalStoreProtocol : AnyObject {
+    
+    func getAllQueries(name: String) throws  -> [MobileOptimisticQuery]
+    
+    func getQuery(name: String, args: [String: String]) throws  -> String?
+    
+    func setQuery(name: String, args: [String: String], value: String?) throws 
+    
+}
+
+open class MobileOptimisticLocalStore:
+    MobileOptimisticLocalStoreProtocol {
+    fileprivate let pointer: UnsafeMutableRawPointer!
+
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+    public struct NoPointer {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+    required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
+        self.pointer = pointer
+    }
+
+    /// This constructor can be used to instantiate a fake object.
+    /// - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    ///
+    /// - Warning:
+    ///     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+    public init(noPointer: NoPointer) {
+        self.pointer = nil
+    }
+
+    public func uniffiClonePointer() -> UnsafeMutableRawPointer {
+        return try! rustCall { uniffi_convexmobile_fn_clone_mobileoptimisticlocalstore(self.pointer, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        guard let pointer = pointer else {
+            return
+        }
+
+        try! rustCall { uniffi_convexmobile_fn_free_mobileoptimisticlocalstore(pointer, $0) }
+    }
+
+    
+
+    
+open func getAllQueries(name: String)throws  -> [MobileOptimisticQuery] {
+    return try  FfiConverterSequenceTypeMobileOptimisticQuery.lift(try rustCallWithError(FfiConverterTypeClientError.lift) {
+    uniffi_convexmobile_fn_method_mobileoptimisticlocalstore_get_all_queries(self.uniffiClonePointer(),
+        FfiConverterString.lower(name),$0
+    )
+})
+}
+    
+open func getQuery(name: String, args: [String: String])throws  -> String? {
+    return try  FfiConverterOptionString.lift(try rustCallWithError(FfiConverterTypeClientError.lift) {
+    uniffi_convexmobile_fn_method_mobileoptimisticlocalstore_get_query(self.uniffiClonePointer(),
+        FfiConverterString.lower(name),
+        FfiConverterDictionaryStringString.lower(args),$0
+    )
+})
+}
+    
+open func setQuery(name: String, args: [String: String], value: String?)throws  {try rustCallWithError(FfiConverterTypeClientError.lift) {
+    uniffi_convexmobile_fn_method_mobileoptimisticlocalstore_set_query(self.uniffiClonePointer(),
+        FfiConverterString.lower(name),
+        FfiConverterDictionaryStringString.lower(args),
+        FfiConverterOptionString.lower(value),$0
+    )
+}
+}
+    
+
+}
+
+public struct FfiConverterTypeMobileOptimisticLocalStore: FfiConverter {
+
+    typealias FfiType = UnsafeMutableRawPointer
+    typealias SwiftType = MobileOptimisticLocalStore
+
+    public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> MobileOptimisticLocalStore {
+        return MobileOptimisticLocalStore(unsafeFromRawPointer: pointer)
+    }
+
+    public static func lower(_ value: MobileOptimisticLocalStore) -> UnsafeMutableRawPointer {
+        return value.uniffiClonePointer()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MobileOptimisticLocalStore {
+        let v: UInt64 = try readInt(&buf)
+        // The Rust code won't compile if a pointer won't fit in a UInt64.
+        // We have to go via `UInt` because that's the thing that's the size of a pointer.
+        let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
+        if (ptr == nil) {
+            throw UniffiInternalError.unexpectedNullPointer
+        }
+        return try lift(ptr!)
+    }
+
+    public static func write(_ value: MobileOptimisticLocalStore, into buf: inout [UInt8]) {
+        // This fiddling is because `Int` is the thing that's the same size as a pointer.
+        // The Rust code won't compile if a pointer won't fit in a `UInt64`.
+        writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
+    }
+}
+
+
+
+
+public func FfiConverterTypeMobileOptimisticLocalStore_lift(_ pointer: UnsafeMutableRawPointer) throws -> MobileOptimisticLocalStore {
+    return try FfiConverterTypeMobileOptimisticLocalStore.lift(pointer)
+}
+
+public func FfiConverterTypeMobileOptimisticLocalStore_lower(_ value: MobileOptimisticLocalStore) -> UnsafeMutableRawPointer {
+    return FfiConverterTypeMobileOptimisticLocalStore.lower(value)
+}
+
+
+
+
+public protocol MobileOptimisticUpdate : AnyObject {
+    
+    func apply(store: MobileOptimisticLocalStore) throws 
+    
+}
+
+open class MobileOptimisticUpdateImpl:
+    MobileOptimisticUpdate {
+    fileprivate let pointer: UnsafeMutableRawPointer!
+
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+    public struct NoPointer {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+    required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
+        self.pointer = pointer
+    }
+
+    /// This constructor can be used to instantiate a fake object.
+    /// - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    ///
+    /// - Warning:
+    ///     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+    public init(noPointer: NoPointer) {
+        self.pointer = nil
+    }
+
+    public func uniffiClonePointer() -> UnsafeMutableRawPointer {
+        return try! rustCall { uniffi_convexmobile_fn_clone_mobileoptimisticupdate(self.pointer, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        guard let pointer = pointer else {
+            return
+        }
+
+        try! rustCall { uniffi_convexmobile_fn_free_mobileoptimisticupdate(pointer, $0) }
+    }
+
+    
+
+    
+open func apply(store: MobileOptimisticLocalStore)throws  {try rustCallWithError(FfiConverterTypeClientError.lift) {
+    uniffi_convexmobile_fn_method_mobileoptimisticupdate_apply(self.uniffiClonePointer(),
+        FfiConverterTypeMobileOptimisticLocalStore.lower(store),$0
+    )
+}
+}
+    
+
+}
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceMobileOptimisticUpdate {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    static var vtable: UniffiVTableCallbackInterfaceMobileOptimisticUpdate = UniffiVTableCallbackInterfaceMobileOptimisticUpdate(
+        apply: { (
+            uniffiHandle: UInt64,
+            store: UnsafeMutableRawPointer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeMobileOptimisticUpdate.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return try uniffiObj.apply(
+                     store: try FfiConverterTypeMobileOptimisticLocalStore.lift(store)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCallWithError(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn,
+                lowerError: FfiConverterTypeClientError.lower
+            )
+        },
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            let result = try? FfiConverterTypeMobileOptimisticUpdate.handleMap.remove(handle: uniffiHandle)
+            if result == nil {
+                print("Uniffi callback interface MobileOptimisticUpdate: handle missing in uniffiFree")
+            }
+        }
+    )
+}
+
+private func uniffiCallbackInitMobileOptimisticUpdate() {
+    uniffi_convexmobile_fn_init_callback_vtable_mobileoptimisticupdate(&UniffiCallbackInterfaceMobileOptimisticUpdate.vtable)
+}
+
+public struct FfiConverterTypeMobileOptimisticUpdate: FfiConverter {
+    fileprivate static var handleMap = UniffiHandleMap<MobileOptimisticUpdate>()
+
+    typealias FfiType = UnsafeMutableRawPointer
+    typealias SwiftType = MobileOptimisticUpdate
+
+    public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> MobileOptimisticUpdate {
+        return MobileOptimisticUpdateImpl(unsafeFromRawPointer: pointer)
+    }
+
+    public static func lower(_ value: MobileOptimisticUpdate) -> UnsafeMutableRawPointer {
+        guard let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: handleMap.insert(obj: value))) else {
+            fatalError("Cast to UnsafeMutableRawPointer failed")
+        }
+        return ptr
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MobileOptimisticUpdate {
+        let v: UInt64 = try readInt(&buf)
+        // The Rust code won't compile if a pointer won't fit in a UInt64.
+        // We have to go via `UInt` because that's the thing that's the size of a pointer.
+        let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
+        if (ptr == nil) {
+            throw UniffiInternalError.unexpectedNullPointer
+        }
+        return try lift(ptr!)
+    }
+
+    public static func write(_ value: MobileOptimisticUpdate, into buf: inout [UInt8]) {
+        // This fiddling is because `Int` is the thing that's the same size as a pointer.
+        // The Rust code won't compile if a pointer won't fit in a `UInt64`.
+        writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
+    }
+}
+
+
+
+
+public func FfiConverterTypeMobileOptimisticUpdate_lift(_ pointer: UnsafeMutableRawPointer) throws -> MobileOptimisticUpdate {
+    return try FfiConverterTypeMobileOptimisticUpdate.lift(pointer)
+}
+
+public func FfiConverterTypeMobileOptimisticUpdate_lower(_ value: MobileOptimisticUpdate) -> UnsafeMutableRawPointer {
+    return FfiConverterTypeMobileOptimisticUpdate.lower(value)
+}
+
+
+
+
+public protocol QuerySubscriber : AnyObject {
+    
+    func onError(message: String, value: String?) 
+    
+    func onLoading()
+
+    func onUpdate(value: String, cachedServerTs: UInt64?) 
+    
 }
 
 open class QuerySubscriberImpl:
-  QuerySubscriber
-{
-  fileprivate let pointer: UnsafeMutableRawPointer!
+    QuerySubscriber {
+    fileprivate let pointer: UnsafeMutableRawPointer!
 
-  /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
-  public struct NoPointer {
-    public init() {}
-  }
-
-  // TODO: We'd like this to be `private` but for Swifty reasons,
-  // we can't implement `FfiConverter` without making this `required` and we can't
-  // make it `required` without making it `public`.
-  required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
-    self.pointer = pointer
-  }
-
-  /// This constructor can be used to instantiate a fake object.
-  /// - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-  ///
-  /// - Warning:
-  ///     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
-  public init(noPointer: NoPointer) {
-    self.pointer = nil
-  }
-
-  public func uniffiClonePointer() -> UnsafeMutableRawPointer {
-    return try! rustCall { uniffi_convexmobile_fn_clone_querysubscriber(self.pointer, $0) }
-  }
-  // No primary constructor declared for this class.
-
-  deinit {
-    guard let pointer = pointer else {
-      return
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+    public struct NoPointer {
+        public init() {}
     }
 
-    try! rustCall { uniffi_convexmobile_fn_free_querysubscriber(pointer, $0) }
-  }
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+    required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
+        self.pointer = pointer
+    }
 
-  open func onError(message: String, value: String?) {
-    try! rustCall {
-      uniffi_convexmobile_fn_method_querysubscriber_on_error(
-        self.uniffiClonePointer(),
+    /// This constructor can be used to instantiate a fake object.
+    /// - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    ///
+    /// - Warning:
+    ///     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+    public init(noPointer: NoPointer) {
+        self.pointer = nil
+    }
+
+    public func uniffiClonePointer() -> UnsafeMutableRawPointer {
+        return try! rustCall { uniffi_convexmobile_fn_clone_querysubscriber(self.pointer, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        guard let pointer = pointer else {
+            return
+        }
+
+        try! rustCall { uniffi_convexmobile_fn_free_querysubscriber(pointer, $0) }
+    }
+
+    
+
+    
+open func onError(message: String, value: String?) {try! rustCall() {
+    uniffi_convexmobile_fn_method_querysubscriber_on_error(self.uniffiClonePointer(),
         FfiConverterString.lower(message),
-        FfiConverterOptionString.lower(value), $0
-      )
-    }
-  }
+        FfiConverterOptionString.lower(value),$0
+    )
+}
+}
 
-  open func onUpdate(value: String) {
-    try! rustCall {
-      uniffi_convexmobile_fn_method_querysubscriber_on_update(
-        self.uniffiClonePointer(),
-        FfiConverterString.lower(value), $0
-      )
-    }
-  }
+open func onLoading() {try! rustCall() {
+    uniffi_convexmobile_fn_method_querysubscriber_on_loading(self.uniffiClonePointer(),$0
+    )
+}
+}
+    
+open func onUpdate(value: String, cachedServerTs: UInt64?) {try! rustCall() {
+    uniffi_convexmobile_fn_method_querysubscriber_on_update(self.uniffiClonePointer(),
+        FfiConverterString.lower(value),
+        FfiConverterOptionUInt64.lower(cachedServerTs),$0
+    )
+}
+}
+    
 
 }
 
+
 // Put the implementation in a struct so we don't pollute the top-level namespace
-private struct UniffiCallbackInterfaceQuerySubscriber {
+fileprivate struct UniffiCallbackInterfaceQuerySubscriber {
 
-  // Create the VTable using a series of closures.
-  // Swift automatically converts these into C callback functions.
-  static var vtable: UniffiVTableCallbackInterfaceQuerySubscriber =
-    UniffiVTableCallbackInterfaceQuerySubscriber(
-      onError: {
-        (
-          uniffiHandle: UInt64,
-          message: RustBuffer,
-          value: RustBuffer,
-          uniffiOutReturn: UnsafeMutableRawPointer,
-          uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    static var vtable: UniffiVTableCallbackInterfaceQuerySubscriber = UniffiVTableCallbackInterfaceQuerySubscriber(
+        onError: { (
+            uniffiHandle: UInt64,
+            message: RustBuffer,
+            value: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-        let makeCall = {
-          () throws -> Void in
-          guard
-            let uniffiObj = try? FfiConverterTypeQuerySubscriber.handleMap.get(handle: uniffiHandle)
-          else {
-            throw UniffiInternalError.unexpectedStaleHandle
-          }
-          return uniffiObj.onError(
-            message: try FfiConverterString.lift(message),
-            value: try FfiConverterOptionString.lift(value)
-          )
-        }
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeQuerySubscriber.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onError(
+                     message: try FfiConverterString.lift(message),
+                     value: try FfiConverterOptionString.lift(value)
+                )
+            }
 
-        let writeReturn = { () }
-        uniffiTraitInterfaceCall(
-          callStatus: uniffiCallStatus,
-          makeCall: makeCall,
-          writeReturn: writeReturn
-        )
-      },
-      onUpdate: {
-        (
-          uniffiHandle: UInt64,
-          value: RustBuffer,
-          uniffiOutReturn: UnsafeMutableRawPointer,
-          uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        onLoading: { (
+            uniffiHandle: UInt64,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-        let makeCall = {
-          () throws -> Void in
-          guard
-            let uniffiObj = try? FfiConverterTypeQuerySubscriber.handleMap.get(handle: uniffiHandle)
-          else {
-            throw UniffiInternalError.unexpectedStaleHandle
-          }
-          return uniffiObj.onUpdate(
-            value: try FfiConverterString.lift(value)
-          )
-        }
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeQuerySubscriber.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onLoading(
+                )
+            }
 
-        let writeReturn = { () }
-        uniffiTraitInterfaceCall(
-          callStatus: uniffiCallStatus,
-          makeCall: makeCall,
-          writeReturn: writeReturn
-        )
-      },
-      uniffiFree: { (uniffiHandle: UInt64) -> Void in
-        let result = try? FfiConverterTypeQuerySubscriber.handleMap.remove(handle: uniffiHandle)
-        if result == nil {
-          print("Uniffi callback interface QuerySubscriber: handle missing in uniffiFree")
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        onUpdate: { (
+            uniffiHandle: UInt64,
+            value: RustBuffer,
+            cachedServerTs: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeQuerySubscriber.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onUpdate(
+                     value: try FfiConverterString.lift(value),
+                     cachedServerTs: try FfiConverterOptionUInt64.lift(cachedServerTs)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            let result = try? FfiConverterTypeQuerySubscriber.handleMap.remove(handle: uniffiHandle)
+            if result == nil {
+                print("Uniffi callback interface QuerySubscriber: handle missing in uniffiFree")
+            }
         }
-      }
     )
 }
 
 private func uniffiCallbackInitQuerySubscriber() {
-  uniffi_convexmobile_fn_init_callback_vtable_querysubscriber(
-    &UniffiCallbackInterfaceQuerySubscriber.vtable)
+    uniffi_convexmobile_fn_init_callback_vtable_querysubscriber(&UniffiCallbackInterfaceQuerySubscriber.vtable)
 }
 
 public struct FfiConverterTypeQuerySubscriber: FfiConverter {
-  fileprivate static var handleMap = UniffiHandleMap<QuerySubscriber>()
+    fileprivate static var handleMap = UniffiHandleMap<QuerySubscriber>()
 
-  typealias FfiType = UnsafeMutableRawPointer
-  typealias SwiftType = QuerySubscriber
+    typealias FfiType = UnsafeMutableRawPointer
+    typealias SwiftType = QuerySubscriber
 
-  public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> QuerySubscriber {
-    return QuerySubscriberImpl(unsafeFromRawPointer: pointer)
-  }
-
-  public static func lower(_ value: QuerySubscriber) -> UnsafeMutableRawPointer {
-    guard
-      let ptr = UnsafeMutableRawPointer(
-        bitPattern: UInt(truncatingIfNeeded: handleMap.insert(obj: value)))
-    else {
-      fatalError("Cast to UnsafeMutableRawPointer failed")
+    public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> QuerySubscriber {
+        return QuerySubscriberImpl(unsafeFromRawPointer: pointer)
     }
-    return ptr
-  }
 
-  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws
-    -> QuerySubscriber
-  {
-    let v: UInt64 = try readInt(&buf)
-    // The Rust code won't compile if a pointer won't fit in a UInt64.
-    // We have to go via `UInt` because that's the thing that's the size of a pointer.
-    let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
-    if ptr == nil {
-      throw UniffiInternalError.unexpectedNullPointer
+    public static func lower(_ value: QuerySubscriber) -> UnsafeMutableRawPointer {
+        guard let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: handleMap.insert(obj: value))) else {
+            fatalError("Cast to UnsafeMutableRawPointer failed")
+        }
+        return ptr
     }
-    return try lift(ptr!)
-  }
 
-  public static func write(_ value: QuerySubscriber, into buf: inout [UInt8]) {
-    // This fiddling is because `Int` is the thing that's the same size as a pointer.
-    // The Rust code won't compile if a pointer won't fit in a `UInt64`.
-    writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
-  }
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> QuerySubscriber {
+        let v: UInt64 = try readInt(&buf)
+        // The Rust code won't compile if a pointer won't fit in a UInt64.
+        // We have to go via `UInt` because that's the thing that's the size of a pointer.
+        let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
+        if (ptr == nil) {
+            throw UniffiInternalError.unexpectedNullPointer
+        }
+        return try lift(ptr!)
+    }
+
+    public static func write(_ value: QuerySubscriber, into buf: inout [UInt8]) {
+        // This fiddling is because `Int` is the thing that's the same size as a pointer.
+        // The Rust code won't compile if a pointer won't fit in a `UInt64`.
+        writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
+    }
 }
 
-public func FfiConverterTypeQuerySubscriber_lift(_ pointer: UnsafeMutableRawPointer) throws
-  -> QuerySubscriber
-{
-  return try FfiConverterTypeQuerySubscriber.lift(pointer)
+
+
+
+public func FfiConverterTypeQuerySubscriber_lift(_ pointer: UnsafeMutableRawPointer) throws -> QuerySubscriber {
+    return try FfiConverterTypeQuerySubscriber.lift(pointer)
 }
 
-public func FfiConverterTypeQuerySubscriber_lower(_ value: QuerySubscriber)
-  -> UnsafeMutableRawPointer
-{
-  return FfiConverterTypeQuerySubscriber.lower(value)
+public func FfiConverterTypeQuerySubscriber_lower(_ value: QuerySubscriber) -> UnsafeMutableRawPointer {
+    return FfiConverterTypeQuerySubscriber.lower(value)
 }
 
-public protocol SubscriptionHandleProtocol: AnyObject {
 
-  func cancel()
 
+
+public protocol SubscriptionHandleProtocol : AnyObject {
+    
+    func cancel() 
+    
 }
 
 open class SubscriptionHandle:
-  SubscriptionHandleProtocol
-{
-  fileprivate let pointer: UnsafeMutableRawPointer!
+    SubscriptionHandleProtocol {
+    fileprivate let pointer: UnsafeMutableRawPointer!
 
-  /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
-  public struct NoPointer {
-    public init() {}
-  }
-
-  // TODO: We'd like this to be `private` but for Swifty reasons,
-  // we can't implement `FfiConverter` without making this `required` and we can't
-  // make it `required` without making it `public`.
-  required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
-    self.pointer = pointer
-  }
-
-  /// This constructor can be used to instantiate a fake object.
-  /// - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-  ///
-  /// - Warning:
-  ///     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
-  public init(noPointer: NoPointer) {
-    self.pointer = nil
-  }
-
-  public func uniffiClonePointer() -> UnsafeMutableRawPointer {
-    return try! rustCall { uniffi_convexmobile_fn_clone_subscriptionhandle(self.pointer, $0) }
-  }
-  // No primary constructor declared for this class.
-
-  deinit {
-    guard let pointer = pointer else {
-      return
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+    public struct NoPointer {
+        public init() {}
     }
 
-    try! rustCall { uniffi_convexmobile_fn_free_subscriptionhandle(pointer, $0) }
-  }
-
-  open func cancel() {
-    try! rustCall {
-      uniffi_convexmobile_fn_method_subscriptionhandle_cancel(
-        self.uniffiClonePointer(), $0
-      )
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+    required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
+        self.pointer = pointer
     }
-  }
+
+    /// This constructor can be used to instantiate a fake object.
+    /// - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    ///
+    /// - Warning:
+    ///     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+    public init(noPointer: NoPointer) {
+        self.pointer = nil
+    }
+
+    public func uniffiClonePointer() -> UnsafeMutableRawPointer {
+        return try! rustCall { uniffi_convexmobile_fn_clone_subscriptionhandle(self.pointer, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        guard let pointer = pointer else {
+            return
+        }
+
+        try! rustCall { uniffi_convexmobile_fn_free_subscriptionhandle(pointer, $0) }
+    }
+
+    
+
+    
+open func cancel() {try! rustCall() {
+    uniffi_convexmobile_fn_method_subscriptionhandle_cancel(self.uniffiClonePointer(),$0
+    )
+}
+}
+    
 
 }
 
 public struct FfiConverterTypeSubscriptionHandle: FfiConverter {
 
-  typealias FfiType = UnsafeMutableRawPointer
-  typealias SwiftType = SubscriptionHandle
+    typealias FfiType = UnsafeMutableRawPointer
+    typealias SwiftType = SubscriptionHandle
 
-  public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> SubscriptionHandle {
-    return SubscriptionHandle(unsafeFromRawPointer: pointer)
-  }
-
-  public static func lower(_ value: SubscriptionHandle) -> UnsafeMutableRawPointer {
-    return value.uniffiClonePointer()
-  }
-
-  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws
-    -> SubscriptionHandle
-  {
-    let v: UInt64 = try readInt(&buf)
-    // The Rust code won't compile if a pointer won't fit in a UInt64.
-    // We have to go via `UInt` because that's the thing that's the size of a pointer.
-    let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
-    if ptr == nil {
-      throw UniffiInternalError.unexpectedNullPointer
+    public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> SubscriptionHandle {
+        return SubscriptionHandle(unsafeFromRawPointer: pointer)
     }
-    return try lift(ptr!)
-  }
 
-  public static func write(_ value: SubscriptionHandle, into buf: inout [UInt8]) {
-    // This fiddling is because `Int` is the thing that's the same size as a pointer.
-    // The Rust code won't compile if a pointer won't fit in a `UInt64`.
-    writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
-  }
+    public static func lower(_ value: SubscriptionHandle) -> UnsafeMutableRawPointer {
+        return value.uniffiClonePointer()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SubscriptionHandle {
+        let v: UInt64 = try readInt(&buf)
+        // The Rust code won't compile if a pointer won't fit in a UInt64.
+        // We have to go via `UInt` because that's the thing that's the size of a pointer.
+        let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
+        if (ptr == nil) {
+            throw UniffiInternalError.unexpectedNullPointer
+        }
+        return try lift(ptr!)
+    }
+
+    public static func write(_ value: SubscriptionHandle, into buf: inout [UInt8]) {
+        // This fiddling is because `Int` is the thing that's the same size as a pointer.
+        // The Rust code won't compile if a pointer won't fit in a `UInt64`.
+        writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
+    }
 }
 
-public func FfiConverterTypeSubscriptionHandle_lift(_ pointer: UnsafeMutableRawPointer) throws
-  -> SubscriptionHandle
-{
-  return try FfiConverterTypeSubscriptionHandle.lift(pointer)
+
+
+
+public func FfiConverterTypeSubscriptionHandle_lift(_ pointer: UnsafeMutableRawPointer) throws -> SubscriptionHandle {
+    return try FfiConverterTypeSubscriptionHandle.lift(pointer)
 }
 
-public func FfiConverterTypeSubscriptionHandle_lower(_ value: SubscriptionHandle)
-  -> UnsafeMutableRawPointer
-{
-  return FfiConverterTypeSubscriptionHandle.lower(value)
+public func FfiConverterTypeSubscriptionHandle_lower(_ value: SubscriptionHandle) -> UnsafeMutableRawPointer {
+    return FfiConverterTypeSubscriptionHandle.lower(value)
 }
 
-public protocol WebSocketStateSubscriber: AnyObject {
 
-  func onStateChange(state: WebSocketState)
 
+
+public protocol WebSocketStateSubscriber : AnyObject {
+    
+    func onStateChange(state: WebSocketState) 
+    
 }
 
 open class WebSocketStateSubscriberImpl:
-  WebSocketStateSubscriber
-{
-  fileprivate let pointer: UnsafeMutableRawPointer!
+    WebSocketStateSubscriber {
+    fileprivate let pointer: UnsafeMutableRawPointer!
 
-  /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
-  public struct NoPointer {
-    public init() {}
-  }
-
-  // TODO: We'd like this to be `private` but for Swifty reasons,
-  // we can't implement `FfiConverter` without making this `required` and we can't
-  // make it `required` without making it `public`.
-  required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
-    self.pointer = pointer
-  }
-
-  /// This constructor can be used to instantiate a fake object.
-  /// - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-  ///
-  /// - Warning:
-  ///     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
-  public init(noPointer: NoPointer) {
-    self.pointer = nil
-  }
-
-  public func uniffiClonePointer() -> UnsafeMutableRawPointer {
-    return try! rustCall { uniffi_convexmobile_fn_clone_websocketstatesubscriber(self.pointer, $0) }
-  }
-  // No primary constructor declared for this class.
-
-  deinit {
-    guard let pointer = pointer else {
-      return
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+    public struct NoPointer {
+        public init() {}
     }
 
-    try! rustCall { uniffi_convexmobile_fn_free_websocketstatesubscriber(pointer, $0) }
-  }
-
-  open func onStateChange(state: WebSocketState) {
-    try! rustCall {
-      uniffi_convexmobile_fn_method_websocketstatesubscriber_on_state_change(
-        self.uniffiClonePointer(),
-        FfiConverterTypeWebSocketState.lower(state), $0
-      )
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+    required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
+        self.pointer = pointer
     }
-  }
+
+    /// This constructor can be used to instantiate a fake object.
+    /// - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    ///
+    /// - Warning:
+    ///     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+    public init(noPointer: NoPointer) {
+        self.pointer = nil
+    }
+
+    public func uniffiClonePointer() -> UnsafeMutableRawPointer {
+        return try! rustCall { uniffi_convexmobile_fn_clone_websocketstatesubscriber(self.pointer, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        guard let pointer = pointer else {
+            return
+        }
+
+        try! rustCall { uniffi_convexmobile_fn_free_websocketstatesubscriber(pointer, $0) }
+    }
+
+    
+
+    
+open func onStateChange(state: WebSocketState) {try! rustCall() {
+    uniffi_convexmobile_fn_method_websocketstatesubscriber_on_state_change(self.uniffiClonePointer(),
+        FfiConverterTypeWebSocketState.lower(state),$0
+    )
+}
+}
+    
 
 }
 
+
 // Put the implementation in a struct so we don't pollute the top-level namespace
-private struct UniffiCallbackInterfaceWebSocketStateSubscriber {
+fileprivate struct UniffiCallbackInterfaceWebSocketStateSubscriber {
 
-  // Create the VTable using a series of closures.
-  // Swift automatically converts these into C callback functions.
-  static var vtable: UniffiVTableCallbackInterfaceWebSocketStateSubscriber =
-    UniffiVTableCallbackInterfaceWebSocketStateSubscriber(
-      onStateChange: {
-        (
-          uniffiHandle: UInt64,
-          state: RustBuffer,
-          uniffiOutReturn: UnsafeMutableRawPointer,
-          uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    static var vtable: UniffiVTableCallbackInterfaceWebSocketStateSubscriber = UniffiVTableCallbackInterfaceWebSocketStateSubscriber(
+        onStateChange: { (
+            uniffiHandle: UInt64,
+            state: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-        let makeCall = {
-          () throws -> Void in
-          guard
-            let uniffiObj = try? FfiConverterTypeWebSocketStateSubscriber.handleMap.get(
-              handle: uniffiHandle)
-          else {
-            throw UniffiInternalError.unexpectedStaleHandle
-          }
-          return uniffiObj.onStateChange(
-            state: try FfiConverterTypeWebSocketState.lift(state)
-          )
-        }
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeWebSocketStateSubscriber.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onStateChange(
+                     state: try FfiConverterTypeWebSocketState.lift(state)
+                )
+            }
 
-        let writeReturn = { () }
-        uniffiTraitInterfaceCall(
-          callStatus: uniffiCallStatus,
-          makeCall: makeCall,
-          writeReturn: writeReturn
-        )
-      },
-      uniffiFree: { (uniffiHandle: UInt64) -> Void in
-        let result = try? FfiConverterTypeWebSocketStateSubscriber.handleMap.remove(
-          handle: uniffiHandle)
-        if result == nil {
-          print("Uniffi callback interface WebSocketStateSubscriber: handle missing in uniffiFree")
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            let result = try? FfiConverterTypeWebSocketStateSubscriber.handleMap.remove(handle: uniffiHandle)
+            if result == nil {
+                print("Uniffi callback interface WebSocketStateSubscriber: handle missing in uniffiFree")
+            }
         }
-      }
     )
 }
 
 private func uniffiCallbackInitWebSocketStateSubscriber() {
-  uniffi_convexmobile_fn_init_callback_vtable_websocketstatesubscriber(
-    &UniffiCallbackInterfaceWebSocketStateSubscriber.vtable)
+    uniffi_convexmobile_fn_init_callback_vtable_websocketstatesubscriber(&UniffiCallbackInterfaceWebSocketStateSubscriber.vtable)
 }
 
 public struct FfiConverterTypeWebSocketStateSubscriber: FfiConverter {
-  fileprivate static var handleMap = UniffiHandleMap<WebSocketStateSubscriber>()
+    fileprivate static var handleMap = UniffiHandleMap<WebSocketStateSubscriber>()
 
-  typealias FfiType = UnsafeMutableRawPointer
-  typealias SwiftType = WebSocketStateSubscriber
+    typealias FfiType = UnsafeMutableRawPointer
+    typealias SwiftType = WebSocketStateSubscriber
 
-  public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> WebSocketStateSubscriber {
-    return WebSocketStateSubscriberImpl(unsafeFromRawPointer: pointer)
-  }
-
-  public static func lower(_ value: WebSocketStateSubscriber) -> UnsafeMutableRawPointer {
-    guard
-      let ptr = UnsafeMutableRawPointer(
-        bitPattern: UInt(truncatingIfNeeded: handleMap.insert(obj: value)))
-    else {
-      fatalError("Cast to UnsafeMutableRawPointer failed")
+    public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> WebSocketStateSubscriber {
+        return WebSocketStateSubscriberImpl(unsafeFromRawPointer: pointer)
     }
-    return ptr
-  }
 
-  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws
-    -> WebSocketStateSubscriber
-  {
-    let v: UInt64 = try readInt(&buf)
-    // The Rust code won't compile if a pointer won't fit in a UInt64.
-    // We have to go via `UInt` because that's the thing that's the size of a pointer.
-    let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
-    if ptr == nil {
-      throw UniffiInternalError.unexpectedNullPointer
+    public static func lower(_ value: WebSocketStateSubscriber) -> UnsafeMutableRawPointer {
+        guard let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: handleMap.insert(obj: value))) else {
+            fatalError("Cast to UnsafeMutableRawPointer failed")
+        }
+        return ptr
     }
-    return try lift(ptr!)
-  }
 
-  public static func write(_ value: WebSocketStateSubscriber, into buf: inout [UInt8]) {
-    // This fiddling is because `Int` is the thing that's the same size as a pointer.
-    // The Rust code won't compile if a pointer won't fit in a `UInt64`.
-    writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
-  }
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WebSocketStateSubscriber {
+        let v: UInt64 = try readInt(&buf)
+        // The Rust code won't compile if a pointer won't fit in a UInt64.
+        // We have to go via `UInt` because that's the thing that's the size of a pointer.
+        let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
+        if (ptr == nil) {
+            throw UniffiInternalError.unexpectedNullPointer
+        }
+        return try lift(ptr!)
+    }
+
+    public static func write(_ value: WebSocketStateSubscriber, into buf: inout [UInt8]) {
+        // This fiddling is because `Int` is the thing that's the same size as a pointer.
+        // The Rust code won't compile if a pointer won't fit in a `UInt64`.
+        writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
+    }
 }
 
-public func FfiConverterTypeWebSocketStateSubscriber_lift(_ pointer: UnsafeMutableRawPointer) throws
-  -> WebSocketStateSubscriber
-{
-  return try FfiConverterTypeWebSocketStateSubscriber.lift(pointer)
+
+
+
+public func FfiConverterTypeWebSocketStateSubscriber_lift(_ pointer: UnsafeMutableRawPointer) throws -> WebSocketStateSubscriber {
+    return try FfiConverterTypeWebSocketStateSubscriber.lift(pointer)
 }
 
-public func FfiConverterTypeWebSocketStateSubscriber_lower(_ value: WebSocketStateSubscriber)
-  -> UnsafeMutableRawPointer
-{
-  return FfiConverterTypeWebSocketStateSubscriber.lower(value)
+public func FfiConverterTypeWebSocketStateSubscriber_lower(_ value: WebSocketStateSubscriber) -> UnsafeMutableRawPointer {
+    return FfiConverterTypeWebSocketStateSubscriber.lower(value)
 }
+
+
+public struct MobileOptimisticQuery {
+    public var args: [String: String]
+    public var value: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(args: [String: String], value: String?) {
+        self.args = args
+        self.value = value
+    }
+}
+
+
+
+extension MobileOptimisticQuery: Equatable, Hashable {
+    public static func ==(lhs: MobileOptimisticQuery, rhs: MobileOptimisticQuery) -> Bool {
+        if lhs.args != rhs.args {
+            return false
+        }
+        if lhs.value != rhs.value {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(args)
+        hasher.combine(value)
+    }
+}
+
+
+public struct FfiConverterTypeMobileOptimisticQuery: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MobileOptimisticQuery {
+        return
+            try MobileOptimisticQuery(
+                args: FfiConverterDictionaryStringString.read(from: &buf), 
+                value: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MobileOptimisticQuery, into buf: inout [UInt8]) {
+        FfiConverterDictionaryStringString.write(value.args, into: &buf)
+        FfiConverterOptionString.write(value.value, into: &buf)
+    }
+}
+
+
+public func FfiConverterTypeMobileOptimisticQuery_lift(_ buf: RustBuffer) throws -> MobileOptimisticQuery {
+    return try FfiConverterTypeMobileOptimisticQuery.lift(buf)
+}
+
+public func FfiConverterTypeMobileOptimisticQuery_lower(_ value: MobileOptimisticQuery) -> RustBuffer {
+    return FfiConverterTypeMobileOptimisticQuery.lower(value)
+}
+
+
+public struct QueryCacheConfig {
+    public var directory: String
+    public var maxBytes: UInt64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(directory: String, maxBytes: UInt64? = nil) {
+        self.directory = directory
+        self.maxBytes = maxBytes
+    }
+}
+
+
+
+extension QueryCacheConfig: Equatable, Hashable {
+    public static func ==(lhs: QueryCacheConfig, rhs: QueryCacheConfig) -> Bool {
+        if lhs.directory != rhs.directory {
+            return false
+        }
+        if lhs.maxBytes != rhs.maxBytes {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(directory)
+        hasher.combine(maxBytes)
+    }
+}
+
+
+public struct FfiConverterTypeQueryCacheConfig: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> QueryCacheConfig {
+        return
+            try QueryCacheConfig(
+                directory: FfiConverterString.read(from: &buf), 
+                maxBytes: FfiConverterOptionUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: QueryCacheConfig, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.directory, into: &buf)
+        FfiConverterOptionUInt64.write(value.maxBytes, into: &buf)
+    }
+}
+
+
+public func FfiConverterTypeQueryCacheConfig_lift(_ buf: RustBuffer) throws -> QueryCacheConfig {
+    return try FfiConverterTypeQueryCacheConfig.lift(buf)
+}
+
+public func FfiConverterTypeQueryCacheConfig_lower(_ value: QueryCacheConfig) -> RustBuffer {
+    return FfiConverterTypeQueryCacheConfig.lower(value)
+}
+
 
 public enum ClientError {
 
-  case InternalError(
-    msg: String
-  )
-  case ConvexError(
-    data: String
-  )
-  case ServerError(
-    msg: String
-  )
+    
+    
+    case InternalError(msg: String
+    )
+    case ConvexError(data: String
+    )
+    case ServerError(msg: String
+    )
+    case QueryLoading
 }
+
 
 public struct FfiConverterTypeClientError: FfiConverterRustBuffer {
-  typealias SwiftType = ClientError
+    typealias SwiftType = ClientError
 
-  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ClientError {
-    let variant: Int32 = try readInt(&buf)
-    switch variant {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ClientError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
 
-    case 1:
-      return .InternalError(
-        msg: try FfiConverterString.read(from: &buf)
-      )
-    case 2:
-      return .ConvexError(
-        data: try FfiConverterString.read(from: &buf)
-      )
-    case 3:
-      return .ServerError(
-        msg: try FfiConverterString.read(from: &buf)
-      )
+        
 
-    default: throw UniffiInternalError.unexpectedEnumCase
+        
+        case 1: return .InternalError(
+            msg: try FfiConverterString.read(from: &buf)
+            )
+        case 2: return .ConvexError(
+            data: try FfiConverterString.read(from: &buf)
+            )
+        case 3: return .ServerError(
+            msg: try FfiConverterString.read(from: &buf)
+            )
+        case 4: return .QueryLoading
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
     }
-  }
 
-  public static func write(_ value: ClientError, into buf: inout [UInt8]) {
-    switch value {
+    public static func write(_ value: ClientError, into buf: inout [UInt8]) {
+        switch value {
 
-    case .InternalError(let msg):
-      writeInt(&buf, Int32(1))
-      FfiConverterString.write(msg, into: &buf)
+        
 
-    case .ConvexError(let data):
-      writeInt(&buf, Int32(2))
-      FfiConverterString.write(data, into: &buf)
+        
+        
+        case let .InternalError(msg):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(msg, into: &buf)
+            
+        
+        case let .ConvexError(data):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(data, into: &buf)
+            
+        
+        case let .ServerError(msg):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(msg, into: &buf)
+            
 
-    case .ServerError(let msg):
-      writeInt(&buf, Int32(3))
-      FfiConverterString.write(msg, into: &buf)
+        case .QueryLoading:
+            writeInt(&buf, Int32(4))
 
+        }
     }
-  }
 }
+
 
 extension ClientError: Equatable, Hashable {}
 
 extension ClientError: Foundation.LocalizedError {
-  public var errorDescription: String? {
-    String(reflecting: self)
-  }
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
 }
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
 public enum WebSocketState {
-
-  case connected
-  case connecting
+    
+    case connected
+    case connecting
 }
+
 
 public struct FfiConverterTypeWebSocketState: FfiConverterRustBuffer {
-  typealias SwiftType = WebSocketState
+    typealias SwiftType = WebSocketState
 
-  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WebSocketState
-  {
-    let variant: Int32 = try readInt(&buf)
-    switch variant {
-
-    case 1: return .connected
-
-    case 2: return .connecting
-
-    default: throw UniffiInternalError.unexpectedEnumCase
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WebSocketState {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .connected
+        
+        case 2: return .connecting
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
     }
-  }
 
-  public static func write(_ value: WebSocketState, into buf: inout [UInt8]) {
-    switch value {
-
-    case .connected:
-      writeInt(&buf, Int32(1))
-
-    case .connecting:
-      writeInt(&buf, Int32(2))
-
+    public static func write(_ value: WebSocketState, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .connected:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .connecting:
+            writeInt(&buf, Int32(2))
+        
+        }
     }
-  }
 }
 
+
 public func FfiConverterTypeWebSocketState_lift(_ buf: RustBuffer) throws -> WebSocketState {
-  return try FfiConverterTypeWebSocketState.lift(buf)
+    return try FfiConverterTypeWebSocketState.lift(buf)
 }
 
 public func FfiConverterTypeWebSocketState_lower(_ value: WebSocketState) -> RustBuffer {
-  return FfiConverterTypeWebSocketState.lower(value)
+    return FfiConverterTypeWebSocketState.lower(value)
 }
+
+
 
 extension WebSocketState: Equatable, Hashable {}
 
-private struct FfiConverterOptionString: FfiConverterRustBuffer {
-  typealias SwiftType = String?
 
-  public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-    guard let value = value else {
-      writeInt(&buf, Int8(0))
-      return
-    }
-    writeInt(&buf, Int8(1))
-    FfiConverterString.write(value, into: &buf)
-  }
 
-  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-    switch try readInt(&buf) as Int8 {
-    case 0: return nil
-    case 1: return try FfiConverterString.read(from: &buf)
-    default: throw UniffiInternalError.unexpectedOptionalTag
+fileprivate struct FfiConverterOptionUInt64: FfiConverterRustBuffer {
+    typealias SwiftType = UInt64?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt64.write(value, into: &buf)
     }
-  }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt64.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
 }
 
-private struct FfiConverterOptionTypeAuthTokenProvider: FfiConverterRustBuffer {
-  typealias SwiftType = AuthTokenProvider?
+fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
+    typealias SwiftType = String?
 
-  public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-    guard let value = value else {
-      writeInt(&buf, Int8(0))
-      return
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterString.write(value, into: &buf)
     }
-    writeInt(&buf, Int8(1))
-    FfiConverterTypeAuthTokenProvider.write(value, into: &buf)
-  }
 
-  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-    switch try readInt(&buf) as Int8 {
-    case 0: return nil
-    case 1: return try FfiConverterTypeAuthTokenProvider.read(from: &buf)
-    default: throw UniffiInternalError.unexpectedOptionalTag
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
     }
-  }
 }
 
-private struct FfiConverterOptionTypeWebSocketStateSubscriber: FfiConverterRustBuffer {
-  typealias SwiftType = WebSocketStateSubscriber?
+fileprivate struct FfiConverterOptionTypeAuthTokenProvider: FfiConverterRustBuffer {
+    typealias SwiftType = AuthTokenProvider?
 
-  public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-    guard let value = value else {
-      writeInt(&buf, Int8(0))
-      return
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeAuthTokenProvider.write(value, into: &buf)
     }
-    writeInt(&buf, Int8(1))
-    FfiConverterTypeWebSocketStateSubscriber.write(value, into: &buf)
-  }
 
-  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-    switch try readInt(&buf) as Int8 {
-    case 0: return nil
-    case 1: return try FfiConverterTypeWebSocketStateSubscriber.read(from: &buf)
-    default: throw UniffiInternalError.unexpectedOptionalTag
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeAuthTokenProvider.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
     }
-  }
 }
 
-private struct FfiConverterDictionaryStringString: FfiConverterRustBuffer {
-  public static func write(_ value: [String: String], into buf: inout [UInt8]) {
-    let len = Int32(value.count)
-    writeInt(&buf, len)
-    for (key, value) in value {
-      FfiConverterString.write(key, into: &buf)
-      FfiConverterString.write(value, into: &buf)
-    }
-  }
+fileprivate struct FfiConverterOptionTypeWebSocketStateSubscriber: FfiConverterRustBuffer {
+    typealias SwiftType = WebSocketStateSubscriber?
 
-  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String:
-    String]
-  {
-    let len: Int32 = try readInt(&buf)
-    var dict = [String: String]()
-    dict.reserveCapacity(Int(len))
-    for _ in 0..<len {
-      let key = try FfiConverterString.read(from: &buf)
-      let value = try FfiConverterString.read(from: &buf)
-      dict[key] = value
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeWebSocketStateSubscriber.write(value, into: &buf)
     }
-    return dict
-  }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeWebSocketStateSubscriber.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+fileprivate struct FfiConverterOptionTypeQueryCacheConfig: FfiConverterRustBuffer {
+    typealias SwiftType = QueryCacheConfig?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeQueryCacheConfig.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeQueryCacheConfig.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+fileprivate struct FfiConverterSequenceTypeMobileOptimisticQuery: FfiConverterRustBuffer {
+    typealias SwiftType = [MobileOptimisticQuery]
+
+    public static func write(_ value: [MobileOptimisticQuery], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMobileOptimisticQuery.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MobileOptimisticQuery] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [MobileOptimisticQuery]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMobileOptimisticQuery.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+fileprivate struct FfiConverterDictionaryStringString: FfiConverterRustBuffer {
+    public static func write(_ value: [String: String], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for (key, value) in value {
+            FfiConverterString.write(key, into: &buf)
+            FfiConverterString.write(value, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String: String] {
+        let len: Int32 = try readInt(&buf)
+        var dict = [String: String]()
+        dict.reserveCapacity(Int(len))
+        for _ in 0..<len {
+            let key = try FfiConverterString.read(from: &buf)
+            let value = try FfiConverterString.read(from: &buf)
+            dict[key] = value
+        }
+        return dict
+    }
 }
 private let UNIFFI_RUST_FUTURE_POLL_READY: Int8 = 0
 private let UNIFFI_RUST_FUTURE_POLL_MAYBE_READY: Int8 = 1
 
-private let uniffiContinuationHandleMap = UniffiHandleMap<UnsafeContinuation<Int8, Never>>()
+fileprivate let uniffiContinuationHandleMap = UniffiHandleMap<UnsafeContinuation<Int8, Never>>()
 
-private func uniffiRustCallAsync<F, T>(
-  rustFutureFunc: () -> UInt64,
-  pollFunc: (UInt64, @escaping UniffiRustFutureContinuationCallback, UInt64) -> Void,
-  completeFunc: (UInt64, UnsafeMutablePointer<RustCallStatus>) -> F,
-  freeFunc: (UInt64) -> Void,
-  liftFunc: (F) throws -> T,
-  errorHandler: ((RustBuffer) throws -> Swift.Error)?
+fileprivate func uniffiRustCallAsync<F, T>(
+    rustFutureFunc: () -> UInt64,
+    pollFunc: (UInt64, @escaping UniffiRustFutureContinuationCallback, UInt64) -> (),
+    completeFunc: (UInt64, UnsafeMutablePointer<RustCallStatus>) -> F,
+    freeFunc: (UInt64) -> (),
+    liftFunc: (F) throws -> T,
+    errorHandler: ((RustBuffer) throws -> Swift.Error)?
 ) async throws -> T {
-  // Make sure to call uniffiEnsureInitialized() since future creation doesn't have a
-  // RustCallStatus param, so doesn't use makeRustCall()
-  uniffiEnsureInitialized()
-  let rustFuture = rustFutureFunc()
-  defer {
-    freeFunc(rustFuture)
-  }
-  var pollResult: Int8
-  repeat {
-    pollResult = await withUnsafeContinuation {
-      pollFunc(
-        rustFuture,
-        uniffiFutureContinuationCallback,
-        uniffiContinuationHandleMap.insert(obj: $0)
-      )
+    // Make sure to call uniffiEnsureInitialized() since future creation doesn't have a
+    // RustCallStatus param, so doesn't use makeRustCall()
+    uniffiEnsureInitialized()
+    let rustFuture = rustFutureFunc()
+    defer {
+        freeFunc(rustFuture)
     }
-  } while pollResult != UNIFFI_RUST_FUTURE_POLL_READY
+    var pollResult: Int8;
+    repeat {
+        pollResult = await withUnsafeContinuation {
+            pollFunc(
+                rustFuture,
+                uniffiFutureContinuationCallback,
+                uniffiContinuationHandleMap.insert(obj: $0)
+            )
+        }
+    } while pollResult != UNIFFI_RUST_FUTURE_POLL_READY
 
-  return try liftFunc(
-    makeRustCall(
-      { completeFunc(rustFuture, $0) },
-      errorHandler: errorHandler
+    return try liftFunc(makeRustCall(
+        { completeFunc(rustFuture, $0) },
+        errorHandler: errorHandler
     ))
 }
 
 // Callback handlers for an async calls.  These are invoked by Rust when the future is ready.  They
 // lift the return value or error and resume the suspended function.
-private func uniffiFutureContinuationCallback(handle: UInt64, pollResult: Int8) {
-  if let continuation = try? uniffiContinuationHandleMap.remove(handle: handle) {
-    continuation.resume(returning: pollResult)
-  } else {
-    print("uniffiFutureContinuationCallback invalid handle")
-  }
+fileprivate func uniffiFutureContinuationCallback(handle: UInt64, pollResult: Int8) {
+    if let continuation = try? uniffiContinuationHandleMap.remove(handle: handle) {
+        continuation.resume(returning: pollResult)
+    } else {
+        print("uniffiFutureContinuationCallback invalid handle")
+    }
 }
 private func uniffiTraitInterfaceCallAsync<T>(
-  makeCall: @escaping () async throws -> T,
-  handleSuccess: @escaping (T) -> Void,
-  handleError: @escaping (Int8, RustBuffer) -> Void
+    makeCall: @escaping () async throws -> T,
+    handleSuccess: @escaping (T) -> (),
+    handleError: @escaping (Int8, RustBuffer) -> ()
 ) -> UniffiForeignFuture {
-  let task = Task {
-    do {
-      handleSuccess(try await makeCall())
-    } catch {
-      handleError(CALL_UNEXPECTED_ERROR, FfiConverterString.lower(String(describing: error)))
+    let task = Task {
+        do {
+            handleSuccess(try await makeCall())
+        } catch {
+            handleError(CALL_UNEXPECTED_ERROR, FfiConverterString.lower(String(describing: error)))
+        }
     }
-  }
-  let handle = UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.insert(obj: task)
-  return UniffiForeignFuture(handle: handle, free: uniffiForeignFutureFree)
+    let handle = UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.insert(obj: task)
+    return UniffiForeignFuture(handle: handle, free: uniffiForeignFutureFree)
 
 }
 
 private func uniffiTraitInterfaceCallAsyncWithError<T, E>(
-  makeCall: @escaping () async throws -> T,
-  handleSuccess: @escaping (T) -> Void,
-  handleError: @escaping (Int8, RustBuffer) -> Void,
-  lowerError: @escaping (E) -> RustBuffer
+    makeCall: @escaping () async throws -> T,
+    handleSuccess: @escaping (T) -> (),
+    handleError: @escaping (Int8, RustBuffer) -> (),
+    lowerError: @escaping (E) -> RustBuffer
 ) -> UniffiForeignFuture {
-  let task = Task {
-    do {
-      handleSuccess(try await makeCall())
-    } catch let error as E {
-      handleError(CALL_ERROR, lowerError(error))
-    } catch {
-      handleError(CALL_UNEXPECTED_ERROR, FfiConverterString.lower(String(describing: error)))
+    let task = Task {
+        do {
+            handleSuccess(try await makeCall())
+        } catch let error as E {
+            handleError(CALL_ERROR, lowerError(error))
+        } catch {
+            handleError(CALL_UNEXPECTED_ERROR, FfiConverterString.lower(String(describing: error)))
+        }
     }
-  }
-  let handle = UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.insert(obj: task)
-  return UniffiForeignFuture(handle: handle, free: uniffiForeignFutureFree)
+    let handle = UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.insert(obj: task)
+    return UniffiForeignFuture(handle: handle, free: uniffiForeignFutureFree)
 }
 
 // Borrow the callback handle map implementation to store foreign future handles
 // TODO: consolidate the handle-map code (https://github.com/mozilla/uniffi-rs/pull/1823)
-private var UNIFFI_FOREIGN_FUTURE_HANDLE_MAP = UniffiHandleMap<UniffiForeignFutureTask>()
+fileprivate var UNIFFI_FOREIGN_FUTURE_HANDLE_MAP = UniffiHandleMap<UniffiForeignFutureTask>()
 
 // Protocol for tasks that handle foreign futures.
 //
 // Defining a protocol allows all tasks to be stored in the same handle map.  This can't be done
 // with the task object itself, since has generic parameters.
 protocol UniffiForeignFutureTask {
-  func cancel()
+    func cancel()
 }
 
 extension Task: UniffiForeignFutureTask {}
 
 private func uniffiForeignFutureFree(handle: UInt64) {
-  do {
-    let task = try UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.remove(handle: handle)
-    // Set the cancellation flag on the task.  If it's still running, the code can check the
-    // cancellation flag or call `Task.checkCancellation()`.  If the task has completed, this is
-    // a no-op.
-    task.cancel()
-  } catch {
-    print("uniffiForeignFutureFree: handle missing from handlemap")
-  }
+    do {
+        let task = try UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.remove(handle: handle)
+        // Set the cancellation flag on the task.  If it's still running, the code can check the
+        // cancellation flag or call `Task.checkCancellation()`.  If the task has completed, this is
+        // a no-op.
+        task.cancel()
+    } catch {
+        print("uniffiForeignFutureFree: handle missing from handlemap")
+    }
 }
 
 // For testing
 public func uniffiForeignFutureHandleCountConvexmobile() -> Int {
-  UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.count
+    UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.count
 }
-public func initConvexLogging() {
-  try! rustCall {
-    uniffi_convexmobile_fn_func_init_convex_logging(
-      $0
+public func initConvexLogging() {try! rustCall() {
+    uniffi_convexmobile_fn_func_init_convex_logging($0
     )
-  }
+}
 }
 
 private enum InitializationResult {
-  case ok
-  case contractVersionMismatch
-  case apiChecksumMismatch
+    case ok
+    case contractVersionMismatch
+    case apiChecksumMismatch
 }
 // Use a global variable to perform the versioning checks. Swift ensures that
 // the code inside is only computed once.
 private var initializationResult: InitializationResult = {
-  // Get the bindings contract version from our ComponentInterface
-  let bindings_contract_version = 26
-  // Get the scaffolding contract version by calling the into the dylib
-  let scaffolding_contract_version = ffi_convexmobile_uniffi_contract_version()
-  if bindings_contract_version != scaffolding_contract_version {
-    return InitializationResult.contractVersionMismatch
-  }
-  if uniffi_convexmobile_checksum_func_init_convex_logging() != 16099 {
-    return InitializationResult.apiChecksumMismatch
-  }
-  if uniffi_convexmobile_checksum_method_authtokenprovider_fetch_token() != 40007 {
-    return InitializationResult.apiChecksumMismatch
-  }
-  if uniffi_convexmobile_checksum_method_mobileconvexclient_action() != 2118 {
-    return InitializationResult.apiChecksumMismatch
-  }
-  if uniffi_convexmobile_checksum_method_mobileconvexclient_mutation() != 29570 {
-    return InitializationResult.apiChecksumMismatch
-  }
-  if uniffi_convexmobile_checksum_method_mobileconvexclient_query() != 27750 {
-    return InitializationResult.apiChecksumMismatch
-  }
-  if uniffi_convexmobile_checksum_method_mobileconvexclient_set_auth() != 54530 {
-    return InitializationResult.apiChecksumMismatch
-  }
-  if uniffi_convexmobile_checksum_method_mobileconvexclient_set_auth_callback() != 36764 {
-    return InitializationResult.apiChecksumMismatch
-  }
-  if uniffi_convexmobile_checksum_method_mobileconvexclient_subscribe() != 60726 {
-    return InitializationResult.apiChecksumMismatch
-  }
-  if uniffi_convexmobile_checksum_method_querysubscriber_on_error() != 20316 {
-    return InitializationResult.apiChecksumMismatch
-  }
-  if uniffi_convexmobile_checksum_method_querysubscriber_on_update() != 13905 {
-    return InitializationResult.apiChecksumMismatch
-  }
-  if uniffi_convexmobile_checksum_method_subscriptionhandle_cancel() != 26127 {
-    return InitializationResult.apiChecksumMismatch
-  }
-  if uniffi_convexmobile_checksum_method_websocketstatesubscriber_on_state_change() != 60594 {
-    return InitializationResult.apiChecksumMismatch
-  }
-  if uniffi_convexmobile_checksum_constructor_mobileconvexclient_new() != 43734 {
-    return InitializationResult.apiChecksumMismatch
-  }
+    // Get the bindings contract version from our ComponentInterface
+    let bindings_contract_version = 26
+    // Get the scaffolding contract version by calling the into the dylib
+    let scaffolding_contract_version = ffi_convexmobile_uniffi_contract_version()
+    if bindings_contract_version != scaffolding_contract_version {
+        return InitializationResult.contractVersionMismatch
+    }
+    if (uniffi_convexmobile_checksum_func_init_convex_logging() != 16099) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexmobile_checksum_method_authtokenprovider_fetch_token() != 40007) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexmobile_checksum_method_mobileconvexclient_action() != 2118) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexmobile_checksum_method_mobileconvexclient_mutation() != 29570) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexmobile_checksum_method_mobileconvexclient_mutation_with_optimistic_update() != 58580) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexmobile_checksum_method_mobileconvexclient_query() != 27750) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexmobile_checksum_method_mobileconvexclient_set_auth() != 54530) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexmobile_checksum_method_mobileconvexclient_set_auth_callback() != 36764) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexmobile_checksum_method_mobileconvexclient_subscribe() != 60726) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexmobile_checksum_method_mobileoptimisticlocalstore_get_all_queries() != 6953) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexmobile_checksum_method_mobileoptimisticlocalstore_get_query() != 34649) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexmobile_checksum_method_mobileoptimisticlocalstore_set_query() != 60465) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexmobile_checksum_method_mobileoptimisticupdate_apply() != 22227) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexmobile_checksum_method_querysubscriber_on_error() != 20316) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexmobile_checksum_method_querysubscriber_on_loading() != 35186) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexmobile_checksum_method_querysubscriber_on_update() != 22338) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexmobile_checksum_method_subscriptionhandle_cancel() != 26127) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexmobile_checksum_method_websocketstatesubscriber_on_state_change() != 60594) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexmobile_checksum_constructor_mobileconvexclient_new() != 53660) {
+        return InitializationResult.apiChecksumMismatch
+    }
 
-  uniffiCallbackInitAuthTokenProvider()
-  uniffiCallbackInitQuerySubscriber()
-  uniffiCallbackInitWebSocketStateSubscriber()
-  return InitializationResult.ok
+    uniffiCallbackInitAuthTokenProvider()
+    uniffiCallbackInitMobileOptimisticUpdate()
+    uniffiCallbackInitQuerySubscriber()
+    uniffiCallbackInitWebSocketStateSubscriber()
+    return InitializationResult.ok
 }()
 
 private func uniffiEnsureInitialized() {
-  switch initializationResult {
-  case .ok:
-    break
-  case .contractVersionMismatch:
-    fatalError("UniFFI contract version mismatch: try cleaning and rebuilding your project")
-  case .apiChecksumMismatch:
-    fatalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-  }
+    switch initializationResult {
+    case .ok:
+        break
+    case .contractVersionMismatch:
+        fatalError("UniFFI contract version mismatch: try cleaning and rebuilding your project")
+    case .apiChecksumMismatch:
+        fatalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
 }
 
 // swiftlint:enable all
