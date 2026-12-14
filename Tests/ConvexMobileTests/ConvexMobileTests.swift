@@ -853,6 +853,24 @@ final class ConvexMobileTests: XCTestCase {
     XCTAssertEqual(fakeAuthProvider.loginFromCacheCallCount, callCountAfterLogin + 1)
   }
 
+  func testCancelingATokenRefreshLetsTheProviderFinishIt() async throws {
+    let refreshStarted = expectation(description: "refreshStarted")
+    let credentialsStored = expectation(description: "credentialsStored")
+    let fakeFfiClient = FakeMobileConvexClient()
+    let client = ConvexMobile.ConvexClientWithAuth(
+      ffiClient: fakeFfiClient,
+      authProvider: StoringAuthProvider(
+        refreshStarted: refreshStarted, credentialsStored: credentialsStored))
+    _ = try await client.login().get()
+    let provider = try XCTUnwrap(fakeFfiClient.authProvider)
+
+    // UniFFI cancels the task that runs `fetchToken` when the Rust client stops waiting for it.
+    let refresh = Task { try await provider.fetchToken(forceRefresh: true) }
+    await fulfillment(of: [refreshStarted], timeout: 10)
+    refresh.cancel()
+    await fulfillment(of: [credentialsStored], timeout: 10)
+  }
+
   func testTokenRefreshUpdatesAuthCallback() async throws {
     let expectation = self.expectation(description: "setAuthCallbackCalled")
     let fakeFfiClient = FakeMobileConvexClient()
@@ -1228,6 +1246,30 @@ class FakeAuthProvider: AuthProvider {
   func simulateTokenRefresh(newToken: String?) {
     lock.withLock { storedOnIdToken }?(newToken)
   }
+}
+
+/// Stores its new credentials 50 ms after it starts refreshing them, unless its task is canceled.
+private final class StoringAuthProvider: AuthProvider {
+  private let refreshStarted: XCTestExpectation
+  private let credentialsStored: XCTestExpectation
+
+  init(refreshStarted: XCTestExpectation, credentialsStored: XCTestExpectation) {
+    self.refreshStarted = refreshStarted
+    self.credentialsStored = credentialsStored
+  }
+
+  func login(onIdToken: @Sendable @escaping (String?) -> Void) async throws -> String { "token" }
+
+  func loginFromCache(onIdToken: @Sendable @escaping (String?) -> Void) async throws -> String {
+    refreshStarted.fulfill()
+    try await Task.sleep(nanoseconds: 50_000_000)
+    credentialsStored.fulfill()
+    return "token"
+  }
+
+  func logout() async throws {}
+
+  func extractIdToken(from authResult: String) -> String { authResult }
 }
 
 class FakeSubscriptionHandle: UniFFI.SubscriptionHandle {

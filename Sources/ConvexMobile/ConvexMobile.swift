@@ -400,8 +400,15 @@ private actor AuthTokenProviderBridge: AuthTokenProvider {
     // `getValidToken` function just needs to ensure that it's valid, which means
     // it can be an existing token that was previously cached elsewhere by the
     // `AuthProvider`.
-    if forceRefresh, let freshToken = try? await getValidToken() {
-      cachedToken = freshToken
+    //
+    // `getValidToken` runs in its own task because UniFFI cancels this one when the Rust client
+    // stops waiting for the token, as it does once the `AuthProvider` calls `onIdToken`. The
+    // provider might not have stored its new credentials by then.
+    if forceRefresh {
+      let refresh = Task { try await getValidToken() }
+      if let freshToken = try? await refresh.value {
+        cachedToken = freshToken
+      }
     }
     return cachedToken
   }
