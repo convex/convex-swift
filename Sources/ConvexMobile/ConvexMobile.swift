@@ -115,6 +115,11 @@ public class ConvexClient {
   /// The upstream Convex subscription will be canceled if whatever is subscribed to returned publisher
   /// stops listening.
   ///
+  /// With a query cache, the first result can be one cached in an earlier launch. If it can't be
+  /// decoded as `T`, for example because an app update changed `T`, it's skipped and the publisher
+  /// waits for the server's result. A result from the server that can't be decoded fails the
+  /// publisher with ``ClientError/InternalError(msg:)``.
+  ///
   /// If the query loses a previously published result and goes back to loading, for example because
   /// signing out deleted its cached result, the publisher fails with ``ClientError/QueryLoading``.
   /// Clear the previous value when handling that completion and subscribe again when ready.
@@ -725,9 +730,10 @@ private class SubscriptionAdapter<T: Decodable>: QuerySubscriber {
   }
 
   func onUpdate(value: String, cachedServerTs: UInt64?) {
-    // Values from the server and values set by optimistic updates arrive the same way, so a value
-    // that can't be decoded ends the subscription either way. `OptimisticLocalStore.setQuery`
-    // encodes values the way they're decoded here, so values derived from server results decode.
+    // Values from the server and values set by optimistic updates arrive the same way, with no
+    // `cachedServerTs`, so one that can't be decoded ends the subscription either way.
+    // `OptimisticLocalStore.setQuery` encodes values the way they're decoded here, so values derived
+    // from server results decode.
     do {
       let decoded = try JSONDecoder().decode(T.self, from: Data(value.utf8))
       publisher.send(
@@ -735,12 +741,22 @@ private class SubscriptionAdapter<T: Decodable>: QuerySubscriber {
           value: decoded,
           cachedAt: cachedServerTs.map { Date(timeIntervalSince1970: Double($0) / 1_000_000_000) }))
     } catch {
+      if cachedServerTs != nil {
+        // An earlier version of the app may have cached this with a shape `T` no longer decodes. The
+        // Rust client calls `onUpdate` again with the server's result and caches that instead, so
+        // skip this one rather than end the subscription on every launch.
+        dump(error)
+        return
+      }
       publisher.send(
         completion: .failure(ClientError.InternalError(msg: error.localizedDescription)))
     }
   }
 
   func onLoading() {
+    // The Rust client also calls this after a cached result that `onUpdate` skipped. Subscribers
+    // have seen no result then, so they're still waiting for the first one.
+    guard publisher.value != nil else { return }
     publisher.send(completion: .failure(.QueryLoading))
   }
 }

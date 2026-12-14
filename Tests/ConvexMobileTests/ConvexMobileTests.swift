@@ -104,6 +104,87 @@ final class ConvexMobileTests: XCTestCase {
     XCTAssertEqual(lock.withLock { error }, .QueryLoading)
   }
 
+  /// The app was updated and decodes `n` differently than when the cache was saved.
+  private let undecodableCount = "{\"n\": \"one\"}"
+  private let serverTs: UInt64 = 1_767_225_600_000_000_000
+
+  func testSubscribeSkipsACachedResultItCannotDecode() async throws {
+    struct Count: Decodable, Equatable { let n: Int }
+    let valueReceived = expectation(description: "the server's result was received")
+    let updates = Locked<[QueryUpdate<Count>]>([])
+    let fakeFfiClient = FakeMobileConvexClient()
+    fakeFfiClient.subscriptionEvents["count"] = [
+      .update(undecodableCount, cachedServerTs: serverTs),
+      .update("{\"n\": 1}", cachedServerTs: nil),
+    ]
+    let client = ConvexMobile.ConvexClient(ffiClient: fakeFfiClient)
+
+    let cancellationHandle = client.subscribeWithCacheInfo(to: "count", yielding: Count.self).sink(
+      receiveCompletion: { XCTFail("the subscription ended with \($0)") },
+      receiveValue: { update in
+        updates.withLock { $0.append(update) }
+        valueReceived.fulfill()
+      })
+
+    await fulfillment(of: [valueReceived], timeout: 10)
+    XCTAssertEqual(updates.withLock { $0 }, [QueryUpdate(value: Count(n: 1), cachedAt: nil)])
+    XCTAssertEqual(fakeFfiClient.cancellationCount, 0)
+    cancellationHandle.cancel()
+  }
+
+  func testSubscribeReportsAServerResultItCannotDecodeAfterSkippingACachedOne() async throws {
+    struct Count: Decodable { let n: Int }
+    let failed = expectation(description: "the subscription failed")
+    let error = Locked<ClientError?>(nil)
+    let fakeFfiClient = FakeMobileConvexClient()
+    fakeFfiClient.subscriptionEvents["count"] = [
+      .update(undecodableCount, cachedServerTs: serverTs),
+      .update(undecodableCount, cachedServerTs: nil),
+    ]
+    let client = ConvexMobile.ConvexClient(ffiClient: fakeFfiClient)
+
+    let cancellationHandle = client.subscribe(to: "count", yielding: Count.self).sink(
+      receiveCompletion: { completion in
+        if case .failure(let clientError) = completion {
+          error.withLock { $0 = clientError }
+        }
+        failed.fulfill()
+      },
+      receiveValue: { _ in XCTFail("neither result can be decoded") })
+
+    await fulfillment(of: [failed], timeout: 10)
+    cancellationHandle.cancel()
+    guard case .InternalError = error.withLock({ $0 }) else {
+      return XCTFail("expected an InternalError, got \(String(describing: error.withLock { $0 }))")
+    }
+  }
+
+  func testLoadingAfterASkippedCachedResultKeepsTheSubscription() async throws {
+    struct Count: Decodable, Equatable { let n: Int }
+    let valueReceived = expectation(description: "the server's result was received")
+    let result = Locked<Count?>(nil)
+    let fakeFfiClient = FakeMobileConvexClient()
+    // Signing out deletes the cached result. The subscriber never saw it, so for them the query was
+    // loading all along.
+    fakeFfiClient.subscriptionEvents["count"] = [
+      .update(undecodableCount, cachedServerTs: serverTs),
+      .loading,
+      .update("{\"n\": 1}", cachedServerTs: nil),
+    ]
+    let client = ConvexMobile.ConvexClient(ffiClient: fakeFfiClient)
+
+    let cancellationHandle = client.subscribe(to: "count", yielding: Count.self).sink(
+      receiveCompletion: { XCTFail("the subscription ended with \($0)") },
+      receiveValue: { value in
+        result.withLock { $0 = value }
+        valueReceived.fulfill()
+      })
+
+    await fulfillment(of: [valueReceived], timeout: 10)
+    XCTAssertEqual(result.withLock { $0 }, Count(n: 1))
+    cancellationHandle.cancel()
+  }
+
   func testQueryCacheOptionsReachTheFfiClient() {
     let options = QueryCacheOptions(
       directory: URL(fileURLWithPath: "/tmp/cache", isDirectory: true), maxBytes: 1000)
@@ -927,6 +1008,20 @@ final class ConvexMobileTests: XCTestCase {
 }
 
 class FakeMobileConvexClient: UniFFI.MobileConvexClientProtocol {
+  enum SubscriptionEvent {
+    case update(String, cachedServerTs: UInt64?)
+    case loading
+
+    func send(to subscriber: any UniFFI.QuerySubscriber) {
+      switch self {
+      case .update(let value, let cachedServerTs):
+        subscriber.onUpdate(value: value, cachedServerTs: cachedServerTs)
+      case .loading:
+        subscriber.onLoading()
+      }
+    }
+  }
+
   private let cancellationLock = NSLock()
   private var _cancellationCount = 0
   var cancellationCount: Int { cancellationLock.withLock { _cancellationCount } }
@@ -944,6 +1039,9 @@ class FakeMobileConvexClient: UniFFI.MobileConvexClientProtocol {
   var authProviderHistory: [(any AuthTokenProvider)?] {
     authProviderLock.withLock { _authProviderHistory }
   }
+  /// What `subscribe` sends for a query, by name: the first event before it returns, like a cached
+  /// result, and the others 10 ms apart.
+  var subscriptionEvents: [String: [SubscriptionEvent]] = [:]
   var resultPublished: XCTestExpectation?
   var setAuthExpectation: XCTestExpectation?
   var setAuthCallbackExpectation: XCTestExpectation?
@@ -1014,6 +1112,16 @@ class FakeMobileConvexClient: UniFFI.MobileConvexClientProtocol {
     async throws -> UniFFI.SubscriptionHandle
   {
     subscriptionArgs = args
+    if let events = subscriptionEvents[name] {
+      events.first?.send(to: subscriber)
+      Task {
+        for event in events.dropFirst() {
+          try await Task.sleep(nanoseconds: UInt64(0.01 * 1_000_000_000))
+          event.send(to: subscriber)
+        }
+      }
+      return FakeSubscriptionHandle(client: self)
+    }
     if name == "slowStart" {
       try await Task.sleep(nanoseconds: UInt64(0.1 * 1_000_000_000))
     }

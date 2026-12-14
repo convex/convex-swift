@@ -197,6 +197,30 @@ private let deploymentUrl = "https://curious-lynx-309.convex.cloud"
     }
   }
 
+  @Test func a_cached_result_that_cannot_be_decoded_is_replaced_by_the_servers() async throws {
+    let cacheDirectory = temporaryCacheDirectory()
+    defer { try? FileManager.default.removeItem(at: cacheDirectory) }
+    let expected = [Message(author: "Cache", body: "Current shape")]
+    try await cacheMessages(expected, in: cacheDirectory)
+    // As if an earlier version of the app, whose messages had other fields, saved the cache.
+    try setCachedResult(#"[{"text":"Old shape"}]"#, in: cacheDirectory)
+
+    let client = ConvexClient(deploymentUrl: deploymentUrl, queryCacheDirectory: cacheDirectory)
+    let messages = client.subscribeWithCacheInfo(to: "messages:list", yielding: [Message].self)
+    var results = messages.valuesWithTimeout().makeAsyncIterator()
+    let first = try await results.next()
+    #expect(first?.value == expected)
+    #expect(first?.isCached == false)
+
+    // The server's result is saved over the old one, so the next launch can decode it.
+    let deadline = Date().addingTimeInterval(5)
+    while try cachedResult(in: cacheDirectory).contains("Old shape") && Date() < deadline {
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    let saved = try cachedResult(in: cacheDirectory)
+    #expect(try JSONDecoder().decode([Message].self, from: Data(saved.utf8)) == expected)
+  }
+
   /// A deployment URL that can't be reached, standing in for this test's deployment while offline.
   private let offlineDeploymentUrl = "https://offline.invalid/"
 
@@ -222,6 +246,36 @@ private let deploymentUrl = "https://curious-lynx-309.convex.cloud"
       guard sqlite3_step(statement) == SQLITE_DONE else {
         throw CacheDatabaseError(message: String(cString: sqlite3_errmsg(db)))
       }
+    }
+  }
+
+  /// Replaces the result of the only query in the cache in `directory` with `json`.
+  private func setCachedResult(_ json: String, in directory: URL) throws {
+    try withCacheDatabase(in: directory) { db in
+      let sql = """
+        UPDATE query_cache SET snapshot =
+          CAST(json_set(CAST(snapshot AS TEXT), '$.queries[0].value', json('\(json)')) AS BLOB)
+        """
+      guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+        throw CacheDatabaseError(message: String(cString: sqlite3_errmsg(db)))
+      }
+    }
+  }
+
+  /// The result of the only query in the cache in `directory`, as JSON.
+  private func cachedResult(in directory: URL) throws -> String {
+    try withCacheDatabase(in: directory) { db in
+      var statement: OpaquePointer?
+      let sql = "SELECT json_extract(CAST(snapshot AS TEXT), '$.queries[0].value') FROM query_cache"
+      guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+        throw CacheDatabaseError(message: String(cString: sqlite3_errmsg(db)))
+      }
+      defer { sqlite3_finalize(statement) }
+      guard sqlite3_step(statement) == SQLITE_ROW, let text = sqlite3_column_text(statement, 0)
+      else {
+        throw CacheDatabaseError(message: "no cached result")
+      }
+      return String(cString: text)
     }
   }
 
