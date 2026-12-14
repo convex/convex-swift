@@ -120,6 +120,9 @@ Keep in mind:
   and never shows cached results. (Subscriptions start with cached results regardless of the auth
   state; only apps that gate on it hide them.) The client fetches a fresh token through
   `loginFromCache` once it reconnects.
+- **Optimistic updates don't apply to cached results.** Until the server has sent a query's result in
+  this launch, subscriptions keep the cached one rather than the one an optimistic update sets, so an
+  update to a cached list made offline doesn't show until the device is online.
 - **Only query results are cached.** Files they refer to, such as image URLs from
   `ctx.storage.getUrl`, aren't downloaded. To show them offline, cache their contents yourself, for
   example on disk keyed by URL.

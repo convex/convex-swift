@@ -22,6 +22,10 @@ import Foundation
 ///   locks, I/O or other work, and don't call back into the ``ConvexClient``.
 /// - **It may be retained until the mutation completes**, which can be indefinitely while the device
 ///   is offline. Capture objects such as view models weakly.
+/// - **It doesn't apply to cached results.** With a query cache, until the server has sent a query's
+///   result in this launch, ``OptimisticLocalStore/getQuery(_:with:yielding:)`` returns `nil` for it
+///   and its subscribers keep the cached result. An update to a cached list made offline doesn't show
+///   until the device is online.
 ///
 /// If the update throws, its writes are undone. When the mutation is called, the error is thrown from
 /// the `mutation` call and the mutation isn't sent; when the update is replayed later, the update is
