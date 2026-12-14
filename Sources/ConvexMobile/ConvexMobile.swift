@@ -122,11 +122,16 @@ public class ConvexClient {
   /// waits for the server's result. A result from the server that can't be decoded fails the
   /// publisher with ``ClientError/InternalError(msg:)``.
   ///
-  /// With a query cache, if the user signs out or someone else signs in, the last published result is
-  /// the previous user's. If it's a cached result, or the device is offline, the publisher fails with
+  /// After the user signs out or someone else signs in, the last published result is still the
+  /// previous user's. The publisher goes on, and publishes the new user's result once the server sends
+  /// it. If the query loses the previous user's result before that, the publisher fails with
   /// ``ClientError/QueryLoading``. Stop showing the result when handling that completion, and subscribe
-  /// again when ready. Otherwise the publisher goes on, and publishes the new user's result once the
-  /// server sends it.
+  /// again when ready. With a query cache, this happens right away if the result is a cached one or
+  /// the client is disconnected, and later if the client finds that it lost the connection, which can
+  /// take 30 seconds. With or without one, it happens if an optimistic update sets the query to
+  /// loading.
+  ///
+  /// A subscription made after the user changed doesn't start with the previous user's result.
   ///
   /// If the query is loading again for another reason, for example because an optimistic update set it
   /// to loading or the server rejected an expired token, the publisher keeps its last result and

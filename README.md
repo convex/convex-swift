@@ -85,10 +85,13 @@ To show that a result may be out of date, use `subscribeWithCacheInfo`. Each `Qu
 confirmed since launch. Once the server sends its result, the subscription publishes it again with
 `cachedAt` `nil`, even if the value is the same.
 
-When the user signs out or someone else signs in, the last result a subscription published is the
-previous user's. If it's a cached result, or the device is offline, the publisher fails with
+After the user signs out or someone else signs in, the last result a subscription published is still
+the previous user's. If it's a cached result, or the client is disconnected, the publisher fails with
 `ClientError.QueryLoading`. Stop showing the result then, and subscribe again when ready. Otherwise
-the publisher goes on, and publishes the new user's result once the server sends it.
+the publisher goes on, and publishes the new user's result once the server sends it. If the device
+has just gone offline, the client can take 30 seconds to notice, and the publisher fails then. To
+stop showing the previous user's result right away, subscribe again when the user changes: a new
+subscription doesn't start with it.
 
 ```swift
 client.subscribeWithCacheInfo(to: "messages:list", yielding: [Message].self)
