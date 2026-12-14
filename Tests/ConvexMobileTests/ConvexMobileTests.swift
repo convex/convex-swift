@@ -246,6 +246,7 @@ final class ConvexMobileTests: XCTestCase {
     XCTAssertEqual(options.ffiConfig.directory, "/tmp/cache")
     XCTAssertEqual(options.ffiConfig.maxBytes, 1000)
     XCTAssertNil(QueryCacheOptions(directory: URL(fileURLWithPath: "/tmp/cache")).ffiConfig.maxBytes)
+    XCTAssertEqual(QueryCacheOptions(directory: options.directory, maxBytes: -1).ffiConfig.maxBytes, 0)
   }
 
   func testDefaultQueryCacheDirectoryIsPerAppAndDeployment() throws {
