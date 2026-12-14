@@ -26,7 +26,9 @@ public class ConvexClient {
   ///     ``defaultQueryCacheDirectory(for:)`` unless you need a specific location. The cache holds the
   ///     results of the user signed in last, and signing out or in as someone else deletes them. Only
   ///     query results are cached: files they refer to, such as image URLs from storage, need their
-  ///     own cache to show offline. To limit its size, use ``init(deploymentUrl:queryCache:)``.
+  ///     own cache to show offline. While the cache's file can't be opened, such as before the device
+  ///     is first unlocked, the client works without cached results. To limit the cache's size, use
+  ///     ``init(deploymentUrl:queryCache:)``.
   public init(deploymentUrl: String, queryCacheDirectory: URL? = nil) {
     self.ffiClient = UniFFI.MobileConvexClient(
       deploymentUrl: deploymentUrl, clientId: "swift-\(convexMobileVersion)",
