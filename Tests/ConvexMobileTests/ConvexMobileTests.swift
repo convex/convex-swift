@@ -916,7 +916,7 @@ final class ConvexMobileTests: XCTestCase {
     let client = ConvexMobile.ConvexClientWithAuth(
       ffiClient: fakeFfiClient,
       authProvider: StoringAuthProvider(
-        refreshStarted: refreshStarted, credentialsStored: credentialsStored))
+        refreshSeconds: 0.05, refreshStarted: refreshStarted, credentialsStored: credentialsStored))
     _ = try await client.login().get()
     let provider = try XCTUnwrap(fakeFfiClient.authProvider)
 
@@ -925,6 +925,102 @@ final class ConvexMobileTests: XCTestCase {
     await fulfillment(of: [refreshStarted], timeout: 10)
     refresh.cancel()
     await fulfillment(of: [credentialsStored], timeout: 10)
+  }
+
+  func testLogoutCancelsATokenRefresh() async throws {
+    let refreshStarted = expectation(description: "refreshStarted")
+    let refreshCanceled = expectation(description: "refreshCanceled")
+    let fakeFfiClient = FakeMobileConvexClient()
+    let client = ConvexMobile.ConvexClientWithAuth(
+      ffiClient: fakeFfiClient,
+      authProvider: StoringAuthProvider(
+        refreshSeconds: 20, refreshStarted: refreshStarted, refreshCanceled: refreshCanceled))
+    _ = try await client.login().get()
+    let provider = try XCTUnwrap(fakeFfiClient.authProvider)
+
+    let refresh = Task { try await provider.fetchToken(forceRefresh: true) }
+    await fulfillment(of: [refreshStarted], timeout: 10)
+    await client.logout()
+    // Otherwise the provider would store credentials again and sign the user in at the next launch.
+    await fulfillment(of: [refreshCanceled], timeout: 10)
+    _ = try await refresh.value
+  }
+
+  func testLoginCancelsTheTokenRefreshOfTheLoginItReplaces() async throws {
+    let refreshStarted = expectation(description: "refreshStarted")
+    let refreshCanceled = expectation(description: "refreshCanceled")
+    let fakeFfiClient = FakeMobileConvexClient()
+    let client = ConvexMobile.ConvexClientWithAuth(
+      ffiClient: fakeFfiClient,
+      authProvider: StoringAuthProvider(
+        refreshSeconds: 20, refreshStarted: refreshStarted, refreshCanceled: refreshCanceled))
+    _ = try await client.login().get()
+    let replacedProvider = try XCTUnwrap(fakeFfiClient.authProvider)
+
+    let refresh = Task { try await replacedProvider.fetchToken(forceRefresh: true) }
+    await fulfillment(of: [refreshStarted], timeout: 10)
+    _ = try await client.login().get()
+    await fulfillment(of: [refreshCanceled], timeout: 10)
+    _ = try await refresh.value
+  }
+
+  func testTokensPushedByAReplacedLoginAreIgnored() async throws {
+    let fakeFfiClient = FakeMobileConvexClient()
+    let authProvider = CallbackAuthProvider()
+    let client = ConvexMobile.ConvexClientWithAuth(
+      ffiClient: fakeFfiClient, authProvider: authProvider)
+    let statesLock = NSLock()
+    var states: [String] = []
+    let cancellable = client.authState.sink { state in
+      statesLock.withLock { states.append("\(state)") }
+    }
+    authProvider.nextLogin = .success("alice")
+    _ = try await client.login().get()
+    await client.logout()
+    authProvider.nextLogin = .success("bob")
+    _ = try await client.login().get()
+    let bobsProvider = try XCTUnwrap(fakeFfiClient.authProvider)
+    let callCount = fakeFfiClient.authProviderHistory.count
+    let stateCount = statesLock.withLock { states.count }
+
+    // A refresh of Alice's token ends, and then another one says that her session is over.
+    authProvider.push("alice's new token", login: 0)
+    authProvider.push(nil, login: 0)
+
+    // Auth changes are applied in call order, so once Bob's own push has been applied, Alice's have
+    // been handled.
+    let pushApplied = expectation(description: "pushApplied")
+    fakeFfiClient.setAuthCallbackExpectation = pushApplied
+    authProvider.push("bob's new token", login: 1)
+    await fulfillment(of: [pushApplied], timeout: 10)
+    cancellable.cancel()
+    let calls = fakeFfiClient.authProviderHistory.dropFirst(callCount)
+    XCTAssertEqual(calls.count, 1)
+    XCTAssertTrue(calls.first as? AnyObject === bobsProvider)
+    let token = try await bobsProvider.fetchToken(forceRefresh: false)
+    XCTAssertEqual(token, "bob's new token")
+    XCTAssertEqual(statesLock.withLock { Array(states.dropFirst(stateCount)) }, [])
+  }
+
+  func testNilFromALoginThatFailsSignsOut() async throws {
+    let fakeFfiClient = FakeMobileConvexClient()
+    let authProvider = CallbackAuthProvider()
+    let client = ConvexMobile.ConvexClientWithAuth(
+      ffiClient: fakeFfiClient, authProvider: authProvider)
+
+    // At launch, with the cached results of a user whose session has since been revoked.
+    authProvider.nextLogin = .failure(CallbackAuthProvider.SessionRevoked())
+    _ = await client.loginFromCache()
+    await client.logout()
+    XCTAssertEqual(fakeFfiClient.authProviderHistory.count, 2)
+
+    // Signed in: the app calls `loginFromCache` again, as it might when it returns to the foreground.
+    authProvider.nextLogin = .success("alice")
+    _ = try await client.login().get()
+    authProvider.nextLogin = .failure(CallbackAuthProvider.SessionRevoked())
+    _ = await client.loginFromCache()
+    await client.logout()
+    XCTAssertEqual(fakeFfiClient.authProviderHistory.count, 5)
   }
 
   func testTokenRefreshUpdatesAuthCallback() async throws {
@@ -1304,28 +1400,74 @@ class FakeAuthProvider: AuthProvider {
   }
 }
 
-/// Stores its new credentials 50 ms after it starts refreshing them, unless its task is canceled.
+/// Stores its new credentials `refreshSeconds` after it starts refreshing them, unless its task is
+/// canceled.
 private final class StoringAuthProvider: AuthProvider {
+  private let refreshSeconds: Double
   private let refreshStarted: XCTestExpectation
-  private let credentialsStored: XCTestExpectation
+  private let credentialsStored: XCTestExpectation?
+  private let refreshCanceled: XCTestExpectation?
 
-  init(refreshStarted: XCTestExpectation, credentialsStored: XCTestExpectation) {
+  init(
+    refreshSeconds: Double, refreshStarted: XCTestExpectation,
+    credentialsStored: XCTestExpectation? = nil, refreshCanceled: XCTestExpectation? = nil
+  ) {
+    self.refreshSeconds = refreshSeconds
     self.refreshStarted = refreshStarted
     self.credentialsStored = credentialsStored
+    self.refreshCanceled = refreshCanceled
   }
 
   func login(onIdToken: @Sendable @escaping (String?) -> Void) async throws -> String { "token" }
 
   func loginFromCache(onIdToken: @Sendable @escaping (String?) -> Void) async throws -> String {
     refreshStarted.fulfill()
-    try await Task.sleep(nanoseconds: 50_000_000)
-    credentialsStored.fulfill()
+    do {
+      try await Task.sleep(nanoseconds: UInt64(refreshSeconds * 1_000_000_000))
+    } catch {
+      refreshCanceled?.fulfill()
+      throw error
+    }
+    credentialsStored?.fulfill()
     return "token"
   }
 
   func logout() async throws {}
 
   func extractIdToken(from authResult: String) -> String { authResult }
+}
+
+/// Keeps the `onIdToken` callback of every login, so a test can call the callback of an earlier one.
+private final class CallbackAuthProvider: AuthProvider, @unchecked Sendable {
+  struct SessionRevoked: Error {}
+
+  private let lock = NSLock()
+  private var callbacks: [@Sendable (String?) -> Void] = []
+  private var _nextLogin: Result<String, SessionRevoked> = .success("someone")
+  /// The user that the next login returns, or the error that it passes `nil` to `onIdToken` for.
+  var nextLogin: Result<String, SessionRevoked> {
+    get { lock.withLock { _nextLogin } }
+    set { lock.withLock { _nextLogin = newValue } }
+  }
+
+  /// Calls the `onIdToken` callback of the login with this index.
+  func push(_ token: String?, login: Int) {
+    lock.withLock { callbacks[login] }(token)
+  }
+
+  func login(onIdToken: @Sendable @escaping (String?) -> Void) async throws -> String {
+    lock.withLock { callbacks.append(onIdToken) }
+    if case .failure = nextLogin { onIdToken(nil) }
+    return try nextLogin.get()
+  }
+
+  func loginFromCache(onIdToken: @Sendable @escaping (String?) -> Void) async throws -> String {
+    try await login(onIdToken: onIdToken)
+  }
+
+  func logout() async throws {}
+
+  func extractIdToken(from authResult: String) -> String { "\(authResult)'s token" }
 }
 
 class FakeSubscriptionHandle: UniFFI.SubscriptionHandle {
