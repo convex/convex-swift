@@ -267,6 +267,20 @@ private let deploymentUrl = "https://curious-lynx-309.convex.cloud"
     #expect(try JSONDecoder().decode([Message].self, from: Data(saved.utf8)) == expected)
   }
 
+  @Test func a_provider_that_calls_onIdToken_while_refreshing_is_asked_once_per_connection()
+    async throws
+  {
+    let provider = PushingAuthProvider()
+    let client = ConvexClientWithAuth(deploymentUrl: deploymentUrl, authProvider: provider)
+    _ = try await client.loginFromCache().get()
+
+    // The deployment rejects the token, so the client connects again, waiting longer each time, and
+    // refreshes the token for each connection.
+    try await Task.sleep(nanoseconds: 3_000_000_000)
+    #expect((2...12).contains(provider.loginCount))
+    await client.logout()
+  }
+
   /// A deployment URL that can't be reached, standing in for this test's deployment while offline.
   private let offlineDeploymentUrl = "https://offline.invalid/"
 
@@ -639,4 +653,32 @@ private final class OfflineAuthProvider: AuthProvider {
   private func refreshedToken() async throws -> String {
     throw URLError(.notConnectedToInternet)
   }
+}
+
+/// Passes its token to `onIdToken` in `loginFromCache`, and returns the same token 50 ms later.
+private final class PushingAuthProvider: AuthProvider, @unchecked Sendable {
+  private let lock = NSLock()
+  private var logins = 0
+
+  /// How many times the client has called ``loginFromCache(onIdToken:)``.
+  var loginCount: Int { lock.withLock { logins } }
+
+  func login(onIdToken: @Sendable @escaping (String?) -> Void) async throws -> String {
+    try await loginFromCache(onIdToken: onIdToken)
+  }
+
+  func loginFromCache(onIdToken: @Sendable @escaping (String?) -> Void) async throws -> String {
+    let login = lock.withLock {
+      logins += 1
+      return logins
+    }
+    let token = "token \(login)"
+    onIdToken(token)
+    try await Task.sleep(nanoseconds: 50_000_000)
+    return token
+  }
+
+  func logout() async throws {}
+
+  func extractIdToken(from authResult: String) -> String { authResult }
 }
