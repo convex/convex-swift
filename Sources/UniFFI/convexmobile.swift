@@ -1159,7 +1159,7 @@ public protocol QuerySubscriber : AnyObject {
     
     func onError(message: String, value: String?) 
     
-    func onLoading()
+    func onLoading(userChanged: Bool) 
 
     func onUpdate(value: String, cachedServerTs: UInt64?) 
     
@@ -1214,8 +1214,9 @@ open func onError(message: String, value: String?) {try! rustCall() {
 }
 }
 
-open func onLoading() {try! rustCall() {
-    uniffi_convexmobile_fn_method_querysubscriber_on_loading(self.uniffiClonePointer(),$0
+open func onLoading(userChanged: Bool) {try! rustCall() {
+    uniffi_convexmobile_fn_method_querysubscriber_on_loading(self.uniffiClonePointer(),
+        FfiConverterBool.lower(userChanged),$0
     )
 }
 }
@@ -1266,6 +1267,7 @@ fileprivate struct UniffiCallbackInterfaceQuerySubscriber {
         },
         onLoading: { (
             uniffiHandle: UInt64,
+            userChanged: Int8,
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
@@ -1275,6 +1277,7 @@ fileprivate struct UniffiCallbackInterfaceQuerySubscriber {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
                 return uniffiObj.onLoading(
+                     userChanged: try FfiConverterBool.lift(userChanged)
                 )
             }
 
@@ -2193,7 +2196,7 @@ private var initializationResult: InitializationResult = {
     if (uniffi_convexmobile_checksum_method_querysubscriber_on_error() != 20316) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_convexmobile_checksum_method_querysubscriber_on_loading() != 35186) {
+    if (uniffi_convexmobile_checksum_method_querysubscriber_on_loading() != 22749) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_convexmobile_checksum_method_querysubscriber_on_update() != 22338) {

@@ -85,13 +85,18 @@ To show that a result may be out of date, use `subscribeWithCacheInfo`. Each `Qu
 confirmed since launch. Once the server sends its result, the subscription publishes it again with
 `cachedAt` `nil`, even if the value is the same.
 
-If a query loses a result it already published and goes back to loading, such as when signing out
-deletes that user's cached results, the publisher fails with `ClientError.QueryLoading`. Clear the
-previous value when handling that completion and subscribe again when ready.
+When the user signs out or someone else signs in, the last result a subscription published is the
+previous user's. If it's a cached result, or the device is offline, the publisher fails with
+`ClientError.QueryLoading`. Stop showing the result then, and subscribe again when ready. Otherwise
+the publisher goes on, and publishes the new user's result once the server sends it.
 
 ```swift
 client.subscribeWithCacheInfo(to: "messages:list", yielding: [Message].self)
-  .sink(receiveCompletion: { _ in }, receiveValue: { update in
+  .sink(receiveCompletion: { completion in
+    if case .failure(.QueryLoading) = completion {
+      messages = []
+    }
+  }, receiveValue: { update in
     messages = update.value
     showsOfflineBadge = update.isCached
   })
@@ -103,10 +108,11 @@ before your app exits aren't saved.
 Keep in mind:
 
 - **The cache holds one user's results.** At launch it shows the results of the user signed in last
-  (identified by the JWT's issuer and subject), even before they sign in again. Signing out, signing
-  in as someone else, or the server rejecting their token deletes them. With `ConvexClientWithAuth`,
-  that includes `logout()` and your `AuthProvider` passing `nil` to `onIdToken`. Results for tokens
-  without those claims aren't cached.
+  (identified by the JWT's issuer and subject), even before they sign in again. Signing out or
+  signing in as someone else deletes them. With `ConvexClientWithAuth`, that includes `logout()` and
+  your `AuthProvider` passing `nil` to `onIdToken`. If the server rejects the user's token, for
+  example because it expired, new subscriptions don't start with cached results until your
+  `AuthProvider` returns another token. Results for tokens without those claims aren't cached.
 - **Signing in offline must succeed.** If your app waits for `AuthState.authenticated` before
   subscribing, your `AuthProvider`'s `loginFromCache` has to return the stored credentials when it
   can't refresh them because the device is offline, even if their token has expired. If it throws,

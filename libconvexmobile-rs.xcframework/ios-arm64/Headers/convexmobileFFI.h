@@ -273,7 +273,7 @@ typedef void (*UniffiCallbackInterfaceQuerySubscriberMethod0)(uint64_t, RustBuff
 #endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_QUERY_SUBSCRIBER_METHOD1
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_QUERY_SUBSCRIBER_METHOD1
-typedef void (*UniffiCallbackInterfaceQuerySubscriberMethod1)(uint64_t, void* _Nonnull,
+typedef void (*UniffiCallbackInterfaceQuerySubscriberMethod1)(uint64_t, int8_t, void* _Nonnull, 
         RustCallStatus *_Nonnull uniffiCallStatus
     );
 
@@ -463,7 +463,7 @@ void uniffi_convexmobile_fn_method_querysubscriber_on_error(void*_Nonnull ptr, R
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_CONVEXMOBILE_FN_METHOD_QUERYSUBSCRIBER_ON_LOADING
 #define UNIFFI_FFIDEF_UNIFFI_CONVEXMOBILE_FN_METHOD_QUERYSUBSCRIBER_ON_LOADING
-void uniffi_convexmobile_fn_method_querysubscriber_on_loading(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+void uniffi_convexmobile_fn_method_querysubscriber_on_loading(void*_Nonnull ptr, int8_t user_changed, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_CONVEXMOBILE_FN_METHOD_QUERYSUBSCRIBER_ON_UPDATE

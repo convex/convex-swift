@@ -122,9 +122,15 @@ public class ConvexClient {
   /// waits for the server's result. A result from the server that can't be decoded fails the
   /// publisher with ``ClientError/InternalError(msg:)``.
   ///
-  /// If the query loses a previously published result and goes back to loading, for example because
-  /// signing out deleted its cached result, the publisher fails with ``ClientError/QueryLoading``.
-  /// Clear the previous value when handling that completion and subscribe again when ready.
+  /// With a query cache, if the user signs out or someone else signs in, the last published result is
+  /// the previous user's. If it's a cached result, or the device is offline, the publisher fails with
+  /// ``ClientError/QueryLoading``. Stop showing the result when handling that completion, and subscribe
+  /// again when ready. Otherwise the publisher goes on, and publishes the new user's result once the
+  /// server sends it.
+  ///
+  /// If the query is loading again for another reason, for example because an optimistic update set it
+  /// to loading or the server rejected an expired token, the publisher keeps its last result and
+  /// publishes the next one when it arrives.
   ///
   /// The returned publisher is backed by a single Convex subscription, which starts right away and
   /// ends when any subscriber to the publisher cancels. The publisher then finishes, for remaining
@@ -146,8 +152,7 @@ public class ConvexClient {
   }
 
   /// Like ``subscribe(to:with:yielding:)``, but each result says whether it was restored from the
-  /// query cache (see ``QueryUpdate``), for example to show that it may be out of date. It also
-  /// fails with ``ClientError/QueryLoading`` when a previously published result is taken away.
+  /// query cache (see ``QueryUpdate``), for example to show that it may be out of date.
   public func subscribeWithCacheInfo<T: Decodable>(
     to name: String, with args: [String: ConvexEncodable?]? = nil, yielding output: T.Type? = nil
   ) -> AnyPublisher<QueryUpdate<T>, ClientError> {
@@ -762,7 +767,12 @@ private class SubscriptionAdapter<T: Decodable>: QuerySubscriber {
     }
   }
 
-  func onLoading() {
+  func onLoading(userChanged: Bool) {
+    // A Combine publisher can't take back a value it published. If that value is the previous user's,
+    // the publisher fails so that the app stops showing it. If the query is loading for another
+    // reason, for example because the server rejected an expired token, the subscription goes on and
+    // the Rust client calls `onUpdate` with the next result.
+    guard userChanged else { return }
     // The Rust client also calls this after a cached result that `onUpdate` skipped. Subscribers
     // have seen no result then, so they're still waiting for the first one.
     guard publisher.value != nil else { return }

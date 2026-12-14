@@ -104,6 +104,61 @@ final class ConvexMobileTests: XCTestCase {
     XCTAssertEqual(lock.withLock { error }, .QueryLoading)
   }
 
+  func testSubscribeKeepsTheLastValueWhileTheSameUsersQueryIsLoading() async throws {
+    struct Count: Decodable, Equatable { let n: Int }
+    let secondReceived = expectation(description: "the next result was received")
+    let values = Locked<[Count]>([])
+    let fakeFfiClient = FakeMobileConvexClient()
+    // An optimistic update sets the query to loading, or the server rejects an expired token.
+    fakeFfiClient.subscriptionEvents["count"] = [
+      .update("{\"n\": 1}", cachedServerTs: serverTs),
+      .loading(userChanged: false),
+      .update("{\"n\": 2}", cachedServerTs: nil),
+    ]
+    let client = ConvexMobile.ConvexClient(ffiClient: fakeFfiClient)
+
+    let cancellationHandle = client.subscribe(to: "count", yielding: Count.self).sink(
+      receiveCompletion: { XCTFail("the subscription ended with \($0)") },
+      receiveValue: { value in
+        values.withLock { $0.append(value) }
+        if value.n == 2 { secondReceived.fulfill() }
+      })
+
+    await fulfillment(of: [secondReceived], timeout: 10)
+    XCTAssertEqual(values.withLock { $0 }, [Count(n: 1), Count(n: 2)])
+    XCTAssertEqual(fakeFfiClient.cancellationCount, 0)
+    cancellationHandle.cancel()
+  }
+
+  func testSubscribeFailsIfTheUserChangesWhileTheQueryIsLoading() async throws {
+    struct Count: Decodable, Equatable { let n: Int }
+    let failed = expectation(description: "the subscription failed")
+    let values = Locked<[Count]>([])
+    let error = Locked<ClientError?>(nil)
+    let fakeFfiClient = FakeMobileConvexClient()
+    fakeFfiClient.subscriptionEvents["count"] = [
+      .update("{\"n\": 1}", cachedServerTs: serverTs),
+      .loading(userChanged: false),
+      .loading(userChanged: true),
+    ]
+    let client = ConvexMobile.ConvexClient(ffiClient: fakeFfiClient)
+
+    let cancellationHandle = client.subscribe(to: "count", yielding: Count.self).sink(
+      receiveCompletion: { completion in
+        if case .failure(let clientError) = completion {
+          error.withLock { $0 = clientError }
+        }
+        failed.fulfill()
+      },
+      receiveValue: { value in values.withLock { $0.append(value) } })
+
+    await fulfillment(of: [failed], timeout: 10)
+    cancellationHandle.cancel()
+    XCTAssertEqual(values.withLock { $0 }, [Count(n: 1)])
+    XCTAssertEqual(error.withLock { $0 }, .QueryLoading)
+    XCTAssertEqual(fakeFfiClient.cancellationCount, 1)
+  }
+
   /// The app was updated and decodes `n` differently than when the cache was saved.
   private let undecodableCount = "{\"n\": \"one\"}"
   private let serverTs: UInt64 = 1_767_225_600_000_000_000
@@ -168,7 +223,7 @@ final class ConvexMobileTests: XCTestCase {
     // loading all along.
     fakeFfiClient.subscriptionEvents["count"] = [
       .update(undecodableCount, cachedServerTs: serverTs),
-      .loading,
+      .loading(userChanged: true),
       .update("{\"n\": 1}", cachedServerTs: nil),
     ]
     let client = ConvexMobile.ConvexClient(ffiClient: fakeFfiClient)
@@ -1028,14 +1083,14 @@ final class ConvexMobileTests: XCTestCase {
 class FakeMobileConvexClient: UniFFI.MobileConvexClientProtocol {
   enum SubscriptionEvent {
     case update(String, cachedServerTs: UInt64?)
-    case loading
+    case loading(userChanged: Bool)
 
     func send(to subscriber: any UniFFI.QuerySubscriber) {
       switch self {
       case .update(let value, let cachedServerTs):
         subscriber.onUpdate(value: value, cachedServerTs: cachedServerTs)
-      case .loading:
-        subscriber.onLoading()
+      case .loading(let userChanged):
+        subscriber.onLoading(userChanged: userChanged)
       }
     }
   }
@@ -1160,7 +1215,7 @@ class FakeMobileConvexClient: UniFFI.MobileConvexClientProtocol {
           value: "{\"_id\": \"the_id\", \"val\": {\"$integer\":\"KgAAAAAAAAA=\"}, \"extra\": null}",
           cachedServerTs: 1_767_225_600_000_000_000)
         try await Task.sleep(nanoseconds: UInt64(0.01 * 1_000_000_000))
-        subscriber.onLoading()
+        subscriber.onLoading(userChanged: true)
       }
       return FakeSubscriptionHandle(client: self)
     }

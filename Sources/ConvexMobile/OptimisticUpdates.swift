@@ -119,8 +119,8 @@ public final class OptimisticLocalStore {
 
   /// Optimistically sets a query to be loading, removing its result from the client.
   ///
-  /// This is useful to create loading states while Convex recomputes the query results. Subscribers
-  /// don't receive a value for a loading query; they receive the next result from the server.
+  /// Subscribers aren't told that the query is loading. They keep their last value until the query's
+  /// next result, for example from the server.
   ///
   /// - Parameters:
   ///   - name: A value in "module:query_name" format

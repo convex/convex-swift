@@ -126,6 +126,18 @@ private let deploymentUrl = "https://curious-lynx-309.convex.cloud"
     }
   }
 
+  @Test func setting_a_query_to_loading_keeps_its_subscription() async throws {
+    let client = ConvexClient(deploymentUrl: deploymentUrl)
+    let messages: AnyPublisher<[Message], ClientError> = client.subscribe(to: "messages:list")
+    var results = messages.valuesWithTimeout().makeAsyncIterator()
+    #expect(try await results.next() == [])
+
+    try await client.mutation(
+      "messages:send", with: ["author": "Client", "body": "Test 123"],
+      optimisticUpdate: { store in try store.setQueryLoading("messages:list") })
+    #expect(try await results.next() == [Message(author: "Client", body: "Test 123")])
+  }
+
   @Test func throwing_optimistic_update_fails_the_mutation_without_sending_it() async throws {
     struct BadUpdate: Error {}
     let client = ConvexClient(deploymentUrl: deploymentUrl)
@@ -195,6 +207,40 @@ private let deploymentUrl = "https://curious-lynx-309.convex.cloud"
     await #expect(throws: ClientError.QueryLoading) {
       _ = try await offlineResults.next()
     }
+  }
+
+  @Test func a_rejected_token_keeps_a_subscription_that_logging_out_then_ends() async throws {
+    let cacheDirectory = temporaryCacheDirectory()
+    defer { try? FileManager.default.removeItem(at: cacheDirectory) }
+    let expected = [Message(author: "Cache", body: "Signed in")]
+    try await cacheMessages(expected, in: cacheDirectory)
+    try moveCachedResults(
+      in: cacheDirectory, to: deploymentUrl + "/", owner: ExpiredTokenProvider.tokenOwner)
+
+    let provider = ExpiredTokenProvider()
+    let client = ConvexClientWithAuth(
+      deploymentUrl: deploymentUrl, authProvider: provider, queryCacheDirectory: cacheDirectory)
+    _ = try await client.loginFromCache().get()
+    let received = LockedEvents()
+    let cancellable = client.subscribe(to: "messages:list", yielding: [Message].self).sink(
+      receiveCompletion: { received.append(.ended($0)) },
+      receiveValue: { received.append(.value($0)) })
+    defer { cancellable.cancel() }
+
+    // The deployment rejects the token, which hides the cached result until the client has another
+    // one. The client asks for one on each connection, and the provider returns the same.
+    let deadline = Date().addingTimeInterval(10)
+    while provider.loginCount < 4 && Date() < deadline {
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    #expect(provider.loginCount >= 4)
+    #expect(received.events == [.value(expected)])
+
+    await client.logout()
+    while received.events.count < 2 && Date() < deadline {
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    #expect(received.events == [.value(expected), .ended(.failure(.QueryLoading))])
   }
 
   @Test func a_cached_result_that_cannot_be_decoded_is_replaced_by_the_servers() async throws {
@@ -521,6 +567,48 @@ private struct NullableFloats: Decodable, Equatable {
   var aNullableDouble: Double?
   @OptionalConvexFloat
   var aMissingDouble: Double?
+}
+
+/// What a subscription to `messages:list` published.
+private enum SubscriptionEvent: Equatable {
+  case value([Message])
+  case ended(Subscribers.Completion<ClientError>)
+}
+
+/// The events of a subscription, which are published on a background thread.
+private final class LockedEvents: @unchecked Sendable {
+  private let lock = NSLock()
+  private var _events: [SubscriptionEvent] = []
+  var events: [SubscriptionEvent] { lock.withLock { _events } }
+
+  func append(_ event: SubscriptionEvent) {
+    lock.withLock { _events.append(event) }
+  }
+}
+
+/// An ``AuthProvider`` that always returns the same expired token, though the device is online.
+private final class ExpiredTokenProvider: AuthProvider, @unchecked Sendable {
+  /// The query cache owner for results fetched with the token.
+  static let tokenOwner = OfflineAuthProvider.expiredTokenOwner
+
+  private let lock = NSLock()
+  private var logins = 0
+
+  /// How many times the client has called ``loginFromCache(onIdToken:)``.
+  var loginCount: Int { lock.withLock { logins } }
+
+  func login(onIdToken: @Sendable @escaping (String?) -> Void) async throws -> String {
+    try await loginFromCache(onIdToken: onIdToken)
+  }
+
+  func loginFromCache(onIdToken: @Sendable @escaping (String?) -> Void) async throws -> String {
+    lock.withLock { logins += 1 }
+    return OfflineAuthProvider.expiredToken
+  }
+
+  func logout() async throws {}
+
+  func extractIdToken(from authResult: String) -> String { authResult }
 }
 
 /// An ``AuthProvider`` whose stored token has expired and can't be refreshed because the device is
