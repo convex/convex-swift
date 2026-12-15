@@ -357,6 +357,9 @@ private let deploymentUrl = "https://curious-lynx-309.convex.cloud"
       throw CacheDatabaseError(message: "can't open \(path)")
     }
     defer { sqlite3_close(db) }
+    // `ConvexClient` locks the database while it saves. Without a timeout, a statement that runs
+    // then fails with "database is locked".
+    sqlite3_busy_timeout(db, 5000)
     return try body(db)
   }
 
