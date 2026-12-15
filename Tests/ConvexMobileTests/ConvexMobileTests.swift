@@ -51,6 +51,34 @@ final class ConvexMobileTests: XCTestCase {
     XCTAssertEqual(result?.val, 42)
   }
 
+  func testSubscribePublishesEachValueOnceAndInOrder() async throws {
+    // The Rust client sends a cached result from its own thread as soon as the subscription starts,
+    // which can be while the publisher from `subscribe` subscribes to `SubscriptionAdapter`. Here
+    // the publisher gets its subscriber while the fake is sending values from another thread.
+    let ffiClient = FakeMobileConvexClient()
+    let client = ConvexMobile.ConvexClient(ffiClient: ffiClient)
+    for _ in 0..<200 {
+      let values = Locked<[Int]>([])
+      let publisher = client.subscribe(to: "countingOnAnotherThread", yielding: Int.self)
+      let deadline = Date().addingTimeInterval(10)
+      while ffiClient.countingLastSent == 0 && Date() < deadline {
+        try await Task.sleep(nanoseconds: 100_000)
+      }
+      let cancellable = publisher.sink(
+        receiveCompletion: { _ in }, receiveValue: { value in values.withLock { $0.append(value) } })
+      while values.withLock({ $0.count }) < 100 && Date() < deadline {
+        try await Task.sleep(nanoseconds: 100_000)
+      }
+      let last = try await ffiClient.stopCounting()
+      // Gives an older value delivered after `last` time to arrive.
+      try await Task.sleep(nanoseconds: 2_000_000)
+      cancellable.cancel()
+      // Values sent before the publisher had a subscriber are skipped, except the latest of them.
+      let received = values.withLock { $0 }
+      XCTAssertEqual(received, Array(stride(from: received.first ?? 1, through: last, by: 1)))
+    }
+  }
+
   func testSubscribeWithCacheInfoSaysWhichResultsAreCached() async throws {
     struct Count: Decodable, Equatable { let n: Int }
     let expectation = self.expectation(description: "subscribe")
@@ -1212,6 +1240,11 @@ class FakeMobileConvexClient: UniFFI.MobileConvexClientProtocol {
   /// What `subscribe` sends for a query, by name: the first event before it returns, like a cached
   /// result, and the others 10 ms apart.
   var subscriptionEvents: [String: [SubscriptionEvent]] = [:]
+  /// For the query "countingOnAnotherThread": the last value `subscribe` sent, and whether
+  /// `stopCounting` asked it to stop and it has.
+  private let counting = Locked((lastSent: 0, stop: false, stopped: false))
+  /// The last value `subscribe` sent for the query "countingOnAnotherThread", or 0 before the first.
+  var countingLastSent: Int { counting.withLock { $0.lastSent } }
   var resultPublished: XCTestExpectation?
   var setAuthExpectation: XCTestExpectation?
   var setAuthCallbackExpectation: XCTestExpectation?
@@ -1223,6 +1256,20 @@ class FakeMobileConvexClient: UniFFI.MobileConvexClientProtocol {
 
   func recordCancellation() {
     cancellationLock.withLock { _cancellationCount += 1 }
+  }
+
+  /// Stops `subscribe` sending values for the query "countingOnAnotherThread", and returns the last
+  /// one it sent. The next subscription to that query starts again from 1.
+  func stopCounting() async throws -> Int {
+    counting.withLock { $0.stop = true }
+    while !counting.withLock({ $0.stopped }) {
+      try await Task.sleep(nanoseconds: 100_000)
+    }
+    return counting.withLock { state in
+      let lastSent = state.lastSent
+      state = (lastSent: 0, stop: false, stopped: false)
+      return lastSent
+    }
   }
 
   func action(name: String, args: [String: String]) async throws -> String {
@@ -1294,6 +1341,20 @@ class FakeMobileConvexClient: UniFFI.MobileConvexClientProtocol {
     }
     if name == "slowStart" {
       try await Task.sleep(nanoseconds: UInt64(0.1 * 1_000_000_000))
+    }
+    if name == "countingOnAnotherThread" {
+      // Sends 1, 2, 3 and so on from a new thread, as the Rust client sends results from its own
+      // threads, until `stopCounting` is called.
+      Thread.detachNewThread {
+        var n = 0
+        while !self.counting.withLock({ $0.stop }) {
+          n += 1
+          subscriber.onUpdate(value: "\(n)", cachedServerTs: nil)
+          self.counting.withLock { $0.lastSent = n }
+        }
+        self.counting.withLock { $0.stopped = true }
+      }
+      return FakeSubscriptionHandle(client: self)
     }
     if name == "cachedThenFresh" {
       // A result restored from the cache (sent by the server at 2026-01-01T00:00:00Z), then the

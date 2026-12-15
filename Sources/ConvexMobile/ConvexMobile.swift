@@ -168,7 +168,7 @@ public class ConvexClient {
 
     // This Publisher will ultimately publish the data received from Convex. It keeps the latest value
     // because the first one, such as a cached result, can arrive before the flatMap below subscribes.
-    let convexPublisher = CurrentValueSubject<QueryUpdate<T>?, ClientError>(nil)
+    let convexPublisher = CurrentValueSubject<NumberedUpdate<T>?, ClientError>(nil)
     let adapter = SubscriptionAdapter<T>(publisher: convexPublisher)
 
     // Cancels the upstream subscription, even if consumers stop listening before it has started.
@@ -196,7 +196,16 @@ public class ConvexClient {
     // The final Publisher publishes the data once the Convex subscription has started, and cancels
     // the upstream subscription when consumers are no longer listening for data.
     return initializationPublisher.flatMap({ _ in
-      convexPublisher.compactMap({ $0 })
+      // If `SubscriptionAdapter.onUpdate` sends an update while this subscribes to
+      // `convexPublisher`, Combine's `CurrentValueSubject` can deliver that update twice, or deliver
+      // its previous value after newer ones, so updates numbered no higher than the last one passed
+      // on are skipped.
+      var lastNumber: UInt64 = 0
+      return convexPublisher.compactMap({ $0 }).filter({ numbered in
+        guard numbered.number > lastNumber else { return false }
+        lastNumber = numbered.number
+        return true
+      }).map(\.update)
     })
     .handleEvents(
       receiveCompletion: { _ in
@@ -768,13 +777,32 @@ private final class SubscriptionHandleBox: @unchecked Sendable {
   }
 }
 
+/// A ``QueryUpdate`` numbered in the order `SubscriptionAdapter.onUpdate` sent it, so that
+/// `subscribeWithCacheInfo` can skip one it already passed on.
+private struct NumberedUpdate<T> {
+  let number: UInt64
+  let update: QueryUpdate<T>
+}
+
 private class SubscriptionAdapter<T: Decodable>: QuerySubscriber {
-  typealias Publisher = CurrentValueSubject<QueryUpdate<T>?, ClientError>
+  typealias Publisher = CurrentValueSubject<NumberedUpdate<T>?, ClientError>
 
   let publisher: Publisher
+  // The Rust client calls `onUpdate` one call at a time but from any of its threads, so `lock` makes
+  // each call see the count the previous one left in `updatesSent`.
+  private let lock = NSLock()
+  private var updatesSent: UInt64 = 0
 
   init(publisher: Publisher) {
     self.publisher = publisher
+  }
+
+  private func send(_ update: QueryUpdate<T>) {
+    lock.lock()
+    updatesSent += 1
+    let number = updatesSent
+    lock.unlock()
+    publisher.send(NumberedUpdate(number: number, update: update))
   }
 
   func onError(message: String, value: String?) {
@@ -795,7 +823,7 @@ private class SubscriptionAdapter<T: Decodable>: QuerySubscriber {
     // from server results decode.
     do {
       let decoded = try JSONDecoder().decode(T.self, from: Data(value.utf8))
-      publisher.send(
+      send(
         QueryUpdate(
           value: decoded,
           cachedAt: cachedServerTs.map { Date(timeIntervalSince1970: Double($0) / 1_000_000_000) }))
