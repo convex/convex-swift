@@ -30,9 +30,15 @@ let package = Package(
     .target(
       name: "UniFFI",
       dependencies: [.target(name: "ConvexMobileCoreRS")],
-      path: "Sources/UniFFI"),
+      path: "Sources/UniFFI",
+      // `SqliteQueryCacheStorage` in the Rust library calls the system's SQLite. A static library
+      // can't record that it needs libsqlite3, so this links it into every app that uses the package.
+      linkerSettings: [.linkedLibrary("sqlite3")]),
     .testTarget(
       name: "ConvexMobileTests",
+      dependencies: ["ConvexMobile"]),
+    .testTarget(
+      name: "LinkTests",
       dependencies: ["ConvexMobile"]),
   ]
 )
