@@ -450,11 +450,12 @@ public class ConvexClientWithAuth<T>: ConvexClient {
   /// This handler is passed to the auth provider during login and should be called
   /// whenever a fresh token is available or when the session becomes invalid.
   private func onIdTokenHandler() -> @Sendable (String?) -> Void {
-    // `authSession` is captured weakly: the bridge holds this handler (via `getValidToken`) and is in
-    // turn held by the session's operation loop, so a strong capture would keep the session, its loop
-    // and the bridge alive forever.
-    { [ffiClient, weak authSession] token in
-      authSession?.pushToken(token, on: ffiClient)
+    // Both captures are weak because the bridge holds this handler (via `getValidToken`), and both the
+    // session's operation loop and the Rust client hold the bridge. A strong capture would keep them
+    // alive forever.
+    { [weak authSession, weak ffiClient] token in
+      guard let authSession, let ffiClient else { return }
+      authSession.pushToken(token, on: ffiClient)
     }
   }
 
