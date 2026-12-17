@@ -182,7 +182,8 @@ public protocol AuthProvider<T> {
   ///
   /// - Parameter onIdToken: A callback to invoke with a fresh JWT ID token. The auth provider should store
   ///   this callback and invoke it whenever a new token is available (e.g., on token refresh).
-  ///   Call with `nil` if the session becomes invalid (e.g., token refresh fails).
+  ///   Call with `nil` if the session becomes invalid (e.g., token refresh fails). Each login passes a
+  ///   new callback, and once a login has succeeded, calls to earlier ones are ignored.
   func login(onIdToken: @Sendable @escaping (String?) -> Void) async throws -> T
 
   /// Trigger a logout flow, which might launch a new UI/screen.
@@ -195,7 +196,8 @@ public protocol AuthProvider<T> {
   ///
   /// - Parameter onIdToken: A callback to invoke with a fresh JWT ID token. The auth provider should store
   ///   this callback and invoke it whenever a new token is available (e.g., on token refresh).
-  ///   Call with `nil` if the session becomes invalid (e.g., token refresh fails).
+  ///   Call with `nil` if the session becomes invalid (e.g., token refresh fails). Each login passes a
+  ///   new callback, and once a login has succeeded, calls to earlier ones are ignored.
   func loginFromCache(onIdToken: @Sendable @escaping (String?) -> Void)
     async throws -> T
 
@@ -209,10 +211,12 @@ public protocol AuthProvider<T> {
 ///
 /// Caches the latest pushed token so that the Rust client can pull it if needed.
 private actor AuthTokenProviderBridge: AuthTokenProvider {
+  let loginNumber: Int
   private var cachedToken: String?
   private var getValidToken: () async throws -> String?
 
-  init(token: String?, getValidToken: @escaping () async throws -> String?) {
+  init(loginNumber: Int, token: String?, getValidToken: @escaping () async throws -> String?) {
+    self.loginNumber = loginNumber
     self.cachedToken = token
     self.getValidToken = getValidToken
   }
@@ -245,7 +249,8 @@ private actor AuthTokenProviderBridge: AuthTokenProvider {
 /// create its session before `super.init` has created the client.
 ///
 /// `@unchecked Sendable` because Combine's `CurrentValueSubject` and `AnyPublisher` aren't annotated as
-/// `Sendable`, though `send` and subscribing are thread-safe; the remaining stored property is `Sendable`.
+/// `Sendable`, though `send` and subscribing are thread-safe. `lock` guards `loginCount`, and the
+/// remaining stored property is `Sendable`.
 private final class AuthSession<T>: @unchecked Sendable {
   /// Receives the current bridge and returns the bridge that is current afterwards.
   private typealias Operation =
@@ -253,6 +258,8 @@ private final class AuthSession<T>: @unchecked Sendable {
 
   private let operations: AsyncStream<Operation>.Continuation
   private let authPublisher = CurrentValueSubject<AuthState<T>, Never>(AuthState.unauthenticated)
+  private let lock = NSLock()
+  private var loginCount = 0
 
   /// Publishes the current ``AuthState``.
   let authState: AnyPublisher<AuthState<T>, Never>
@@ -274,12 +281,16 @@ private final class AuthSession<T>: @unchecked Sendable {
     operations.finish()
   }
 
-  /// Queues publishing ``AuthState/loading`` at the start of a login attempt.
-  func beginLogin() {
+  /// Queues publishing ``AuthState/loading`` for a login attempt and returns the attempt's number.
+  func beginLogin() -> Int {
     operations.yield { [authPublisher] current in
       authPublisher.send(.loading)
       return current
     }
+    lock.lock()
+    defer { lock.unlock() }
+    loginCount += 1
+    return loginCount
   }
 
   /// Queues publishing ``AuthState/unauthenticated`` after a failed login attempt.
@@ -313,8 +324,13 @@ private final class AuthSession<T>: @unchecked Sendable {
   }
 
   /// Queues a token pushed by the ``AuthProvider`` and returns without waiting for it to be applied.
-  func pushToken(_ token: String?, on ffiClient: MobileConvexClientProtocol) {
+  ///
+  /// Ignores a token from a login that was replaced: Alice's refresh can finish after Bob has logged in.
+  /// A token from a later login that failed still applies, because a provider that keeps only its newest
+  /// callback uses that one for the user who is still logged in.
+  func pushToken(_ token: String?, loginNumber: Int, on ffiClient: MobileConvexClientProtocol) {
     operations.yield { [authPublisher] current in
+      if let current, loginNumber < current.loginNumber { return current }
       do {
         if let token {
           guard let current else { return nil }
@@ -421,12 +437,13 @@ public class ConvexClientWithAuth<T>: ConvexClient {
   }
 
   private func login(strategy: LoginStrategy) async -> Result<T, Error> {
-    authSession.beginLogin()
+    let loginNumber = authSession.beginLogin()
     do {
-      let idTokenHandler = onIdTokenHandler()
+      let idTokenHandler = onIdTokenHandler(loginNumber: loginNumber)
       let authData = try await strategy(idTokenHandler)
       let token = authProvider.extractIdToken(from: authData)
       let bridge = AuthTokenProviderBridge(
+        loginNumber: loginNumber,
         token: token,
         getValidToken: {
           [authProvider, idTokenHandler] in
@@ -449,12 +466,12 @@ public class ConvexClientWithAuth<T>: ConvexClient {
   ///
   /// This handler is passed to the auth provider during login and should be called
   /// whenever a fresh token is available or when the session becomes invalid.
-  private func onIdTokenHandler() -> @Sendable (String?) -> Void {
+  private func onIdTokenHandler(loginNumber: Int) -> @Sendable (String?) -> Void {
     // `authSession` is captured weakly: the bridge holds this handler (via `getValidToken`) and is in
     // turn held by the session's operation loop, so a strong capture would keep the session, its loop
     // and the bridge alive forever.
     { [ffiClient, weak authSession] token in
-      authSession?.pushToken(token, on: ffiClient)
+      authSession?.pushToken(token, loginNumber: loginNumber, on: ffiClient)
     }
   }
 
