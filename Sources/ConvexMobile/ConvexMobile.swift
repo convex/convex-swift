@@ -242,7 +242,8 @@ private actor AuthTokenProviderBridge: AuthTokenProvider {
 /// ``AuthState`` can't get out of sync.
 ///
 /// `ffiClient` is passed to each operation rather than stored because ``ConvexClientWithAuth`` must
-/// create its session before `super.init` has created the client.
+/// create its session before `super.init` has created the client. Operations hold it weakly so that
+/// they can't keep a dropped client connected.
 ///
 /// `@unchecked Sendable` because Combine's `CurrentValueSubject` and `AnyPublisher` aren't annotated as
 /// `Sendable`, though `send` and subscribing are thread-safe; the remaining stored property is `Sendable`.
@@ -295,8 +296,8 @@ private final class AuthSession<T>: @unchecked Sendable {
   func install(
     _ bridge: AuthTokenProviderBridge, authData: T, on ffiClient: MobileConvexClientProtocol
   ) async throws {
-    try await perform { [authPublisher] _ in
-      try await ffiClient.setAuthCallback(provider: bridge)
+    try await perform { [authPublisher, weak ffiClient] _ in
+      try await ffiClient?.setAuthCallback(provider: bridge)
       authPublisher.send(.authenticated(authData))
       return bridge
     }
@@ -305,24 +306,24 @@ private final class AuthSession<T>: @unchecked Sendable {
   /// Clears the active auth provider, logging out the Rust client, and publishes
   /// ``AuthState/unauthenticated``.
   func clear(on ffiClient: MobileConvexClientProtocol) async throws {
-    try await perform { [authPublisher] _ in
-      try await ffiClient.setAuthCallback(provider: nil)
+    try await perform { [authPublisher, weak ffiClient] _ in
+      try await ffiClient?.setAuthCallback(provider: nil)
       authPublisher.send(.unauthenticated)
       return nil
     }
   }
 
   /// Queues a token pushed by the ``AuthProvider`` and returns without waiting for it to be applied.
-  func pushToken(_ token: String?, on ffiClient: MobileConvexClientProtocol) {
+  func pushToken(_ token: String?, on ffiClient: @escaping () -> MobileConvexClientProtocol?) {
     operations.yield { [authPublisher] current in
       do {
         if let token {
           guard let current else { return nil }
           await current.updateToken(token)
-          try await ffiClient.setAuthCallback(provider: current)
+          try await ffiClient()?.setAuthCallback(provider: current)
           return current
         } else {
-          try await ffiClient.setAuthCallback(provider: nil)
+          try await ffiClient()?.setAuthCallback(provider: nil)
           authPublisher.send(.unauthenticated)
           return nil
         }
@@ -426,10 +427,13 @@ public class ConvexClientWithAuth<T>: ConvexClient {
       let idTokenHandler = onIdTokenHandler()
       let authData = try await strategy(idTokenHandler)
       let token = authProvider.extractIdToken(from: authData)
+      // Rust may free the bridge on one of its own threads, where freeing a Convex client crashes.
+      // So the bridge must not own the auth provider, which may have a client of its own.
       let bridge = AuthTokenProviderBridge(
         token: token,
         getValidToken: {
-          [authProvider, idTokenHandler] in
+          [weak self, idTokenHandler] in
+          guard let authProvider = self?.authProvider else { return nil }
           let refreshData = try await authProvider.loginFromCache(
             onIdToken: idTokenHandler
           )
@@ -450,12 +454,12 @@ public class ConvexClientWithAuth<T>: ConvexClient {
   /// This handler is passed to the auth provider during login and should be called
   /// whenever a fresh token is available or when the session becomes invalid.
   private func onIdTokenHandler() -> @Sendable (String?) -> Void {
-    // Both captures are weak because the bridge holds this handler (via `getValidToken`), and both the
-    // session's operation loop and the Rust client hold the bridge. A strong capture would keep them
-    // alive forever.
-    { [weak authSession, weak ffiClient] token in
-      guard let authSession, let ffiClient else { return }
-      authSession.pushToken(token, on: ffiClient)
+    // The Rust client and the session's operation loop hold the bridge, which holds this handler
+    // (via `getValidToken`). Strong captures would keep the client and the session alive forever.
+    { [weak ffiClient, weak authSession] token in
+      // A provider may call this on one of Rust's threads, where freeing the client crashes. So
+      // this must not hold the client, even briefly.
+      authSession?.pushToken(token) { ffiClient }
     }
   }
 
