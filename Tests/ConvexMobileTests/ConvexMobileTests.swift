@@ -503,6 +503,60 @@ final class ConvexMobileTests: XCTestCase {
     XCTAssertNil(callsAfterPush.first ?? nil)
   }
 
+  func testTokensPushedByAReplacedLoginAreIgnored() async throws {
+    let fakeFfiClient = FakeMobileConvexClient()
+    let authProvider = MultiUserAuthProvider()
+    let client = ConvexMobile.ConvexClientWithAuth(
+      ffiClient: fakeFfiClient, authProvider: authProvider)
+    authProvider.nextUser = "alice"
+    _ = try await client.login().get()
+    await client.logout()
+    authProvider.nextUser = "bob"
+    _ = try await client.login().get()
+    let bobsProvider = try XCTUnwrap(fakeFfiClient.authProvider)
+    let callCount = fakeFfiClient.authProviderHistory.count
+    let statesLock = NSLock()
+    var states: [String] = []
+    let cancellable = client.authState.sink { state in
+      statesLock.withLock { states.append("\(state)") }
+    }
+
+    authProvider.push("alice's new token", login: 0)
+    authProvider.push(nil, login: 0)
+
+    // Auth changes are applied in call order, so Alice's were processed once Bob's is applied.
+    let pushApplied = expectation(description: "pushApplied")
+    fakeFfiClient.setAuthCallbackExpectation = pushApplied
+    authProvider.push("bob's new token", login: 1)
+    await fulfillment(of: [pushApplied], timeout: 10)
+    cancellable.cancel()
+    let calls = fakeFfiClient.authProviderHistory.dropFirst(callCount)
+    XCTAssertEqual(calls.count, 1)
+    XCTAssertTrue(calls.first as? AnyObject === bobsProvider)
+    let token = try await bobsProvider.fetchToken(forceRefresh: false)
+    XCTAssertEqual(token, "bob's new token")
+    XCTAssertEqual(statesLock.withLock { states }, ["authenticated(\"bob\")"])
+  }
+
+  func testTokenPushedByALaterFailedLoginIsApplied() async throws {
+    let fakeFfiClient = FakeMobileConvexClient()
+    let authProvider = MultiUserAuthProvider()
+    let client = ConvexMobile.ConvexClientWithAuth(
+      ffiClient: fakeFfiClient, authProvider: authProvider)
+    authProvider.nextUser = "alice"
+    _ = try await client.login().get()
+    authProvider.nextUser = nil
+    let failedLogin = await client.login()
+    XCTAssertThrowsError(try failedLogin.get())
+
+    let pushApplied = expectation(description: "pushApplied")
+    fakeFfiClient.setAuthCallbackExpectation = pushApplied
+    authProvider.push("alice's new token", login: 1)
+    await fulfillment(of: [pushApplied], timeout: 10)
+    let token = try await fakeFfiClient.authProvider?.fetchToken(forceRefresh: false)
+    XCTAssertEqual(token, "alice's new token")
+  }
+
   /// Hammers login, cached login, token pushes and logout concurrently. Run with
   /// `swift test --sanitize=thread` to detect unsynchronized access to the auth state.
   func testConcurrentAuthChangesEndInConsistentState() async throws {
@@ -684,6 +738,31 @@ class FakeAuthProvider: AuthProvider {
   /// Simulates a token refresh by invoking the stored callback with a new token.
   func simulateTokenRefresh(newToken: String?) {
     lock.withLock { storedOnIdToken }?(newToken)
+  }
+}
+
+private final class MultiUserAuthProvider: AuthProvider, @unchecked Sendable {
+  var nextUser: String?
+  private var callbacks: [@Sendable (String?) -> Void] = []
+
+  func login(onIdToken: @Sendable @escaping (String?) -> Void) async throws -> String {
+    callbacks.append(onIdToken)
+    guard let nextUser else { throw CancellationError() }
+    return nextUser
+  }
+
+  func loginFromCache(onIdToken: @Sendable @escaping (String?) -> Void) async throws -> String {
+    try await login(onIdToken: onIdToken)
+  }
+
+  func logout() async throws {}
+
+  func extractIdToken(from authResult: String) -> String {
+    "\(authResult)'s token"
+  }
+
+  func push(_ token: String?, login: Int) {
+    callbacks[login](token)
   }
 }
 
