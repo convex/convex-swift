@@ -19,9 +19,13 @@ public class ConvexClient {
 
   /// Creates a new instance of ``ConvexClient``.
   ///
+  /// In release builds, a `.convex.site` URL is a fatal error, because that domain only serves HTTP
+  /// actions. Debug builds log a warning.
+  ///
   /// - Parameters:
   ///   - deploymentUrl: The Convex backend URL to connect to; find it in the [dashboard](https://dashboard.convex.dev) Settings for your project
   public init(deploymentUrl: String) {
+    checkNotHttpActionsUrl(deploymentUrl)
     self.ffiClient = UniFFI.MobileConvexClient(
       deploymentUrl: deploymentUrl, clientId: "swift-\(convexMobileVersion)",
       webSocketStateSubscriber: webSocketStateAdapter)
@@ -369,6 +373,9 @@ public class ConvexClientWithAuth<T>: ConvexClient {
   public let authState: AnyPublisher<AuthState<T>, Never>
 
   /// Creates a new instance of ``ConvexClientWithAuth``.
+  ///
+  /// In release builds, a `.convex.site` URL is a fatal error, because that domain only serves HTTP
+  /// actions. Debug builds log a warning.
   ///
   /// - Parameters:
   ///   - deploymentUrl: The Convex backend URL to connect to; find it in the [dashboard](https://dashboard.convex.dev) Settings for your project
